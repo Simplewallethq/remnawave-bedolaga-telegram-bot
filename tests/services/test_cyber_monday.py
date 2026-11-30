@@ -1,4 +1,4 @@
-"""Кибер-понедельник: 3 месяца = 6 для сегмента рассылки в Лето и зеркалах."""
+"""Кибер-понедельник: 3 месяца = 6 для юзеров без платной подписки в Лето и копикетах."""
 
 from __future__ import annotations
 
@@ -113,11 +113,16 @@ def test_segment_skips_active_payers_and_partners(subscription):
     assert not cm.in_segment(_user(), subscription, NOW)
 
 
-def test_segment_is_leto_new_cohort_with_telegram_only():
+def test_segment_is_leto_new_cohort_and_copycats_with_telegram_only():
     assert cm.in_segment(_user(bot_id=None, auth_source="telegram"), None, NOW)
-    assert not cm.in_segment(_user(bot_id=COPYCAT_BOT_ID), None, NOW)
-    assert not cm.in_segment(_user(created_at=datetime(2026, 1, 1)), None, NOW)  # legacy
+    assert cm.in_segment(_user(bot_id=COPYCAT_BOT_ID), None, NOW)
+    # Старый юзер копикета — у копикетов когорты legacy нет.
+    assert cm.in_segment(_user(bot_id=COPYCAT_BOT_ID, created_at=datetime(2026, 1, 1)), None, NOW)
+    assert not cm.in_segment(_user(created_at=datetime(2026, 1, 1)), None, NOW)  # legacy Лето
     assert not cm.in_segment(_user(telegram_id=None), None, NOW)
+    assert not cm.in_segment(
+        _user(bot_id=COPYCAT_BOT_ID), _sub(plan_period_days=30), NOW
+    )
 
 
 def test_bonus_only_for_three_months_in_window():
@@ -254,13 +259,26 @@ async def test_purchase_after_window_is_plain_three_months(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_purchase_by_copycat_user_has_no_gift(monkeypatch):
+async def test_purchase_by_copycat_user_gets_gift(monkeypatch):
     _patch_purchase(monkeypatch)
     _freeze_now(monkeypatch, NOW)
 
     started = datetime.utcnow()
     subscription, transaction, _ = await tariffs_module.finalize_tariff_purchase(
         _Db(), _user(bot_id=COPYCAT_BOT_ID), _plan(), 90, 74_000
+    )
+    assert subscription.end_date - started >= timedelta(days=179, hours=23)
+    assert cm.is_gift_transaction(transaction)
+
+
+@pytest.mark.anyio
+async def test_purchase_by_legacy_leto_user_has_no_gift(monkeypatch):
+    _patch_purchase(monkeypatch)
+    _freeze_now(monkeypatch, NOW)
+
+    started = datetime.utcnow()
+    subscription, transaction, _ = await tariffs_module.finalize_tariff_purchase(
+        _Db(), _user(created_at=datetime(2026, 1, 1)), _plan(), 90, 60_000
     )
     assert subscription.end_date - started <= timedelta(days=90, seconds=5)
     assert not cm.is_gift_transaction(transaction)

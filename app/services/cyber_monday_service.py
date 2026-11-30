@@ -1,11 +1,12 @@
-"""Кибер-понедельник 30.11.2026: в Лето и его зеркалах 3 месяца = 6 месяцев.
+"""Кибер-понедельник 30.11.2026: 3 месяца = 6 месяцев в Лето, зеркалах и копикетах.
 
-Сегмент тот же, что у рассылки: юзеры Лето и зеркал (не копикеты) с ценами
-когорты new, у которых нет действующей платной подписки, — без подписки, на
-триале или с истёкшей подпиской. Партнёрские подписки и юзеры без Telegram
-не участвуют.
+Сегмент: юзеры без действующей платной подписки — без подписки, на триале или
+с истёкшей подпиской. В Лето и зеркалах только когорта new (у legacy другие
+цены, как и в рассылке «Чёрная пятница»), в копикетах — все. Партнёрские
+подписки и юзеры без Telegram не участвуют.
 
-Цена 3 месяцев не меняется, к сроку добавляется ещё 90 дней. Подарок
+Цена 3 месяцев не меняется (своя у Лето и у схемы копикета), к сроку
+добавляется ещё 90 дней. Подарок
 решается в момент списания: счёт, оплаченный после CYBER_MONDAY_UNTIL, идёт
 без подарка. Покупки с подарком помечены в описании транзакции (`MARK`),
 по нему их и считать.
@@ -64,13 +65,11 @@ def in_segment(user, subscription, now: Optional[datetime] = None) -> bool:
 
     from app.utils.bot_registry import is_copycat_user
 
-    if is_copycat_user(user):
-        return False
+    if not is_copycat_user(user):
+        from app.services.plan_pricing_service import resolve_pricing_cohort
 
-    from app.services.plan_pricing_service import resolve_pricing_cohort
-
-    if resolve_pricing_cohort(user) != "new":
-        return False
+        if resolve_pricing_cohort(user) == "legacy":
+            return False
 
     if subscription is None:
         return True
