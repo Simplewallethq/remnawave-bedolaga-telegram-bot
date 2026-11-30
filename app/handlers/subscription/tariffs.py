@@ -50,6 +50,7 @@ from app.services.plan_pricing_service import (
     plan_device_limit,
     select_prices_for_cohort,
 )
+from app.services import cyber_monday_service
 from app.services.cold_solo_offer_service import cold_solo_offer_service
 from app.services.hot_invoice_offer_service import hot_invoice_offer_service
 from app.services.expired_subscription_offer_service import expired_subscription_offer_service
@@ -94,6 +95,21 @@ def _with_sale_title(message_text: str, sale_discounts: dict, texts) -> str:
         return message_text
     title = settings.TARIFF_SALE_TITLE
     return f"{message_text}\n\n{title}" if title else message_text
+
+
+def _with_cyber_monday_title(message_text: str, gift: bool) -> str:
+    return f"{message_text}\n\n{cyber_monday_service.TITLE}" if gift else message_text
+
+
+def _cyber_monday_gift_period(db_user) -> Optional[int]:
+    """Период с подарком «3+3» для юзера из сегмента Кибер-понедельника."""
+    return cyber_monday_service.PERIOD_DAYS if cyber_monday_service.offer_for(db_user) else None
+
+
+def _cyber_monday_success_note(transaction, subscription) -> str:
+    if not cyber_monday_service.is_gift_transaction(transaction):
+        return ""
+    return "\n\n" + cyber_monday_service.success_note(subscription.end_date)
 
 
 def _period_label(period_days: int, texts) -> str:
@@ -475,6 +491,11 @@ async def show_tariffs_page(
                 else None
             ),
             (
+                cyber_monday_service.TITLE
+                if _cyber_monday_gift_period(db_user)
+                else None
+            ),
+            (
                 "🎁 <b>Скидка −20% активна до 22:00 MSK</b>"
                 if hot_offer is not None
                 else None
@@ -655,12 +676,15 @@ async def show_tariff_periods(
     message_text = f"{description}\n\n{title}"
     sale_discounts = _tariff_sale_discounts(db_user)
     message_text = _with_sale_title(message_text, sale_discounts, texts)
+    gift_period = _cyber_monday_gift_period(db_user)
+    message_text = _with_cyber_monday_title(message_text, bool(gift_period))
 
     keyboard = get_tariff_periods_keyboard(
         plan.code,
         period_prices,
         language=db_user.language,
         sale_discounts=sale_discounts,
+        gift_period_days=gift_period,
     )
 
     image_path = os.path.join("images", "plans.webp")
@@ -765,6 +789,25 @@ async def finalize_tariff_purchase(
         "Подписка {name} на {period}",
     ).format(name=plan.display_name, period=_period_label(period_days, texts))
     is_paid_trial = access_days is not None and access_days != period_days
+    now = datetime.utcnow()
+
+    # Subscription.user_id is UNIQUE — for trial / expired-legacy / expired-tier users
+    # we replace the existing row in-place instead of creating a new one.
+    # Query explicitly instead of touching db_user.subscription: the relationship
+    # may be unloaded/expired here, and a lazy load in async context raises
+    # greenlet_spawn ("IO attempted in an unexpected place").
+    existing_sub = (
+        await db.execute(
+            select(Subscription).where(Subscription.user_id == db_user.id)
+        )
+    ).scalar_one_or_none()
+
+    # Кибер-понедельник: к 3 месяцам +3 в подарок, если оплата прошла в срок акции.
+    gift_days = 0
+    if access_days is None:
+        gift_days = cyber_monday_service.bonus_days(db_user, existing_sub, period_days, now)
+    if gift_days:
+        description = cyber_monday_service.gift_description(description)
 
     # Charge, record the payment, and create the subscription in ONE DB
     # transaction. subtract_user_balance/create_transaction defer their commits
@@ -780,19 +823,8 @@ async def finalize_tariff_purchase(
 
     try:
         connected_squads = await _all_active_server_uuids(db)
-        now = datetime.utcnow()
-        end_date = now + timedelta(days=access_days or period_days)
+        end_date = now + timedelta(days=(access_days or period_days) + gift_days)
 
-        # Subscription.user_id is UNIQUE — for trial / expired-legacy / expired-tier users
-        # we replace the existing row in-place instead of creating a new one.
-        # Query explicitly instead of touching db_user.subscription: the relationship
-        # may be unloaded/expired here, and a lazy load in async context raises
-        # greenlet_spawn ("IO attempted in an unexpected place").
-        existing_sub = (
-            await db.execute(
-                select(Subscription).where(Subscription.user_id == db_user.id)
-            )
-        ).scalar_one_or_none()
         was_trial_conversion = bool(existing_sub and existing_sub.is_trial)
 
         if existing_sub is not None:
@@ -893,6 +925,10 @@ async def finalize_tariff_renewal(
         "TARIFF_RENEW_INVOICE_DESCRIPTION",
         "Продление подписки {name} на {period}",
     ).format(name=plan.display_name, period=_period_label(period_days, texts))
+    # Кибер-понедельник: истёкшая подписка или триал из сегмента — +3 месяца.
+    gift_days = cyber_monday_service.bonus_days(db_user, subscription, period_days)
+    if gift_days:
+        description = cyber_monday_service.gift_description(description)
 
     # Charge + extend + record the payment atomically (single commit) so a
     # failure can't leave the user charged without the extension applied.
@@ -906,7 +942,7 @@ async def finalize_tariff_renewal(
 
     try:
         old_end_date = subscription.end_date
-        subscription.extend_subscription(period_days)
+        subscription.extend_subscription(period_days + gift_days)
         subscription.plan_period_days = period_days
         if switch_plan:
             subscription.plan_id = plan.id
@@ -1243,6 +1279,11 @@ async def start_tariff_purchase(
             back_callback=f"tariff_select:{plan.code}",
             balance_callback=f"tariff_balance:purchase:{plan.code}:{period_days}",
             **({"dedicated_ip": ip_addon} if ip_addon["available"] else {}),
+            **(
+                {"note": cyber_monday_service.CHECKOUT_NOTE}
+                if _cyber_monday_gift_period(db_user) == period_days
+                else {}
+            ),
         )
         return
 
@@ -1290,7 +1331,7 @@ async def start_tariff_purchase(
             plan=subscription_plan_name(new_sub, plan),
             period=period_days,
             end_date=new_sub.end_date,
-        ),
+        ) + _cyber_monday_success_note(transaction, new_sub),
         reply_markup=build_success_management_keyboard(),
         parse_mode="HTML",
     )
@@ -1971,8 +2012,14 @@ async def show_renew_current(
 
     sale_discounts = _tariff_sale_discounts(db_user)
     message_text = _with_sale_title(message_text, sale_discounts, texts)
+    gift_period = _cyber_monday_gift_period(db_user)
+    message_text = _with_cyber_monday_title(message_text, bool(gift_period))
     keyboard = get_renew_periods_keyboard(
-        plan.id, period_prices, language=db_user.language, sale_discounts=sale_discounts
+        plan.id,
+        period_prices,
+        language=db_user.language,
+        sale_discounts=sale_discounts,
+        gift_period_days=gift_period,
     )
 
     image_path = os.path.join("images", "subscription.webp")
@@ -2106,6 +2153,11 @@ async def _execute_renewal(
             back_callback="subscription_renew_current",
             balance_callback=f"tariff_balance:renew:{plan.id}:{period_days}",
             **({"dedicated_ip": ip_addon} if ip_addon["available"] else {}),
+            **(
+                {"note": cyber_monday_service.CHECKOUT_NOTE}
+                if _cyber_monday_gift_period(db_user) == period_days
+                else {}
+            ),
         )
         return
 
@@ -2150,7 +2202,7 @@ async def _execute_renewal(
             plan=subscription_plan_name(subscription, plan),
             days=period_days,
             end_date=subscription.end_date,
-        ),
+        ) + _cyber_monday_success_note(transaction, subscription),
         reply_markup=build_success_management_keyboard(),
         parse_mode="HTML",
     )

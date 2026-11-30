@@ -285,6 +285,11 @@ class Settings(BaseSettings):
     TARIFF_SALE_PERIODS: str = "360:40,720:50"
     TARIFF_SALE_UNTIL: Optional[str] = "2026-11-28T21:00:00"  # конец субботы 28.11 по МСК
     TARIFF_SALE_TITLE: str = "🖤 <b>Чёрная пятница:</b> −40% на год и −50% на два года"
+    # Кибер-понедельник (app/services/cyber_monday_service.py): 3 месяца = 6 для
+    # сегмента рассылки в Лето и зеркалах. Окно [FROM, UNTIL), ISO, naive = UTC;
+    # пустой UNTIL — выключено. 2026-11-30T20:59:00 UTC = 23:59 МСК.
+    CYBER_MONDAY_FROM: Optional[str] = None
+    CYBER_MONDAY_UNTIL: Optional[str] = "2026-11-30T20:59:00"
 
     # Разовый перевод легаси-подписок (plan_id IS NULL) на тарифы при старте бота.
     # off   — выключено (по умолчанию; чужие инсталляции не должны мигрировать внезапно)

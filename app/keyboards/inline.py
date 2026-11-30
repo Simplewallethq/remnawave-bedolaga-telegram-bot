@@ -1214,11 +1214,14 @@ def _tariff_period_rows(
     texts,
     callback_prefix: str,
     sale_discounts: Optional[dict] = None,
+    gift_period_days: Optional[int] = None,
 ) -> List[List[InlineKeyboardButton]]:
     """Period buttons in display order; the hit period is first and highlighted.
 
     Хит и свой порядок — только у основного бота; витрины как было.
     `sale_discounts` — {period_days: percent} акции: такие кнопки получают «🔥».
+    `gift_period_days` — период с подарком Кибер-понедельника: кнопка «3+3 мес 🎁»,
+    а кнопки «6 мес» в этот день нет.
     """
     promo = not current_brand().is_copycat
     sale_discounts = sale_discounts or {}
@@ -1227,10 +1230,17 @@ def _tariff_period_rows(
         price_kopeks = period_prices.get(period_days)
         if price_kopeks is None:
             continue
-        label = _tariff_period_button_label(period_days, price_kopeks, texts)
+        if gift_period_days and period_days == 180:
+            continue
         is_hit = promo and period_days == _TARIFF_HIT_PERIOD_DAYS
-        if is_hit:
-            label = texts.t("TARIFF_PERIOD_HIT_SUFFIX", "{base} · ⭐️ хит").format(base=label)
+        if gift_period_days and period_days == gift_period_days:
+            label = texts.t("TARIFF_PERIOD_GIFT_LABEL", "3+3 мес 🎁 — {price}").format(
+                price=_format_kopeks_short(price_kopeks)
+            )
+        else:
+            label = _tariff_period_button_label(period_days, price_kopeks, texts)
+            if is_hit:
+                label = texts.t("TARIFF_PERIOD_HIT_SUFFIX", "{base} · ⭐️ хит").format(base=label)
         sale_percent = sale_discounts.get(period_days)
         if sale_percent:
             # Процент скидки — в шапке экрана: на кнопке он не влезает на телефоне.
@@ -1349,10 +1359,13 @@ def get_tariff_periods_keyboard(
     period_prices: dict,
     language: str = DEFAULT_LANGUAGE,
     sale_discounts: Optional[dict] = None,
+    gift_period_days: Optional[int] = None,
 ) -> InlineKeyboardMarkup:
     """`period_prices` is {period_days: price_kopeks}."""
     texts = get_texts(language)
-    rows = _tariff_period_rows(period_prices, texts, f"tariff_buy:{plan_code}", sale_discounts)
+    rows = _tariff_period_rows(
+        period_prices, texts, f"tariff_buy:{plan_code}", sale_discounts, gift_period_days
+    )
 
     rows.append([
         InlineKeyboardButton(
@@ -1404,10 +1417,13 @@ def get_renew_periods_keyboard(
     period_prices: dict,
     language: str = DEFAULT_LANGUAGE,
     sale_discounts: Optional[dict] = None,
+    gift_period_days: Optional[int] = None,
 ) -> InlineKeyboardMarkup:
     """Renew at the current tier; one row per available period."""
     texts = get_texts(language)
-    rows = _tariff_period_rows(period_prices, texts, f"tariff_renew:{plan_id}", sale_discounts)
+    rows = _tariff_period_rows(
+        period_prices, texts, f"tariff_renew:{plan_id}", sale_discounts, gift_period_days
+    )
 
     rows.append([
         InlineKeyboardButton(

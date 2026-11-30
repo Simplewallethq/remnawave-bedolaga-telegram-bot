@@ -613,8 +613,21 @@ async def _auto_add_devices(
     return True
 
 
-async def _notify_auto_tariff_success(bot: Bot, user: User, period_label: str) -> None:
-    """Send the user the same kind of success card the legacy auto-purchase sends."""
+def _cyber_monday_note(transaction, subscription) -> str:
+    from app.services import cyber_monday_service
+
+    if transaction is None or not cyber_monday_service.is_gift_transaction(transaction):
+        return ""
+    return cyber_monday_service.success_note(subscription.end_date)
+
+
+async def _notify_auto_tariff_success(
+    bot: Bot, user: User, period_label: str, extra_note: str = ""
+) -> None:
+    """Send the user the same kind of success card the legacy auto-purchase sends.
+
+    `extra_note` — строка после основного текста (подарок Кибер-понедельника).
+    """
     bot = bot_for_user(user, bot)
     with use_brand_for_user(user):
         texts = get_texts(getattr(user, "language", "ru"))
@@ -628,7 +641,9 @@ async def _notify_auto_tariff_success(bot: Bot, user: User, period_label: str) -
                 "Open the ‘My subscription’ section to access your link.",
             )
             full_message = "\n\n".join(
-                part.strip() for part in [auto_message, hint_message] if part and part.strip()
+                part.strip()
+                for part in [auto_message, extra_note, hint_message]
+                if part and part.strip()
             )
 
             keyboard = InlineKeyboardMarkup(
@@ -1027,7 +1042,9 @@ async def _auto_tariff_purchase(
 
     if bot and subscription is not None:
         period_label = format_period_description(period_days, getattr(user, "language", "ru"))
-        await _notify_auto_tariff_success(bot, user, period_label)
+        await _notify_auto_tariff_success(
+            bot, user, period_label, _cyber_monday_note(transaction, subscription)
+        )
 
     logger.info(
         "✅ Автопокупка тарифа (%s) оформлена для пользователя %s",
@@ -1237,7 +1254,9 @@ async def _auto_tariff_purchase_from_snapshot(
 
     if bot:
         period_label = format_period_description(period_days, getattr(user, "language", "ru"))
-        await _notify_auto_tariff_success(bot, user, period_label)
+        await _notify_auto_tariff_success(
+            bot, user, period_label, _cyber_monday_note(transaction, subscription)
+        )
 
     logger.info(
         "✅ Частичная оплата: тариф %s/%sд оформлен для пользователя %s (цена %s, счёт %s)",
