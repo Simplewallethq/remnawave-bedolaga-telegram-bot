@@ -3,7 +3,7 @@ import { useMainButton } from '../buttons'
 import { Avatar, Intro, LinkMore, Logo, Page, Row, SearchField, Section, Stats } from '../components/ui'
 import { useData } from '../data'
 import { fuzzyMatch, money, num, plural } from '../format'
-import { IAddCircle, ICard, IEye, IHandMoney, IMagic, IQuestion, IServer, IShield, IWallet, IWalletMoney } from '../icons'
+import { IAddCircle, ICard, IEye, IHandMoney, IInfo, IMagic, IQuestion, IServer, IShield, ISupport, IWallet, IWalletMoney } from '../icons'
 import { useNav } from '../nav'
 import { openLink } from '../tg'
 import { useToast } from '../toast'
@@ -120,7 +120,35 @@ export default function Home() {
       <Section title="Помощь">
         <Row icon={IQuestion} title="Как это работает?" onClick={() => nav.push('how')} />
         {config.example_url && <Row icon={IEye} title="Пример рабочего VPN‑сервиса" onClick={() => openLink(config.example_url)} />}
+        <SupportRow />
       </Section>
+      <LegalSection />
     </Page>
+  )
+}
+
+export function SupportRow() {
+  const { config } = useData()
+  if (!config.support_url) return null
+  return <Row icon={ISupport} title="Поддержка" onClick={() => openLink(config.support_url)} />
+}
+
+// Документы Leto VPN (адреса — из /config, CONSTRUCTOR_*_URL)
+const LEGAL = [
+  ['privacy', 'Политика конфиденциальности', IShield],
+  ['terms', 'Пользовательское соглашение', IInfo],
+  ['requisites', 'Реквизиты', ICard],
+]
+
+export function LegalSection() {
+  const { config } = useData()
+  const docs = LEGAL.filter(([key]) => config.legal?.[key])
+  if (!docs.length) return null
+  return (
+    <Section title="Документы" footer="Конструктор и VPN‑сервис ваших ботов предоставляет Leto VPN.">
+      {docs.map(([key, title, icon]) => (
+        <Row key={key} icon={icon} title={title} onClick={() => openLink(config.legal[key])} />
+      ))}
+    </Section>
   )
 }

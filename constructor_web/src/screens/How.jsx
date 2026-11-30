@@ -3,7 +3,7 @@ import { Expand, Intro, Logo, Page, Row, Section } from '../components/ui'
 import { useData } from '../data'
 import { IEye, IQuestion } from '../icons'
 import { openLink } from '../tg'
-import { useCreateBot } from './Home'
+import { LegalSection, SupportRow, useCreateBot } from './Home'
 
 // Тексты — как на экране «Как это работает» в боте (app/constructor/screens.py)
 const STEPS = [
@@ -51,6 +51,12 @@ export default function How() {
           <Row icon={IEye} title="Пример рабочего VPN‑сервиса" onClick={() => openLink(config.example_url)} />
         </Section>
       )}
+      {config.support_url && (
+        <Section footer="Ответим на вопросы о конструкторе, выплатах и работе ботов.">
+          <SupportRow />
+        </Section>
+      )}
+      <LegalSection />
     </Page>
   )
 }

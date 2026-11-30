@@ -15,6 +15,7 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
 
 from aiogram import Bot
@@ -248,3 +249,36 @@ async def launch_bot(
 
 def bot_link(row: CopycatBot) -> str:
     return f"https://t.me/{row.username}" if row.username else ""
+
+
+def cover_path(row: CopycatBot) -> Path:
+    """Файл обложки бота владельца; пропал или не задан — стандартная."""
+    path = Path(settings.resolve_bot_logo(row.logo or DEFAULT_COVER))
+    return path if path.is_file() else Path(DEFAULT_COVER)
+
+
+# ---------------------------------------------------------------- поддержка и документы
+
+# Юрлицо Leto VPN — как на странице «Реквизиты» сайта (info.letovpn.com/requisites).
+REQUISITES = (
+    ("Наименование", "UNI PLAN TRADING LIMITED"),
+    ("Регистрационный номер", "3023606"),
+    ("Адрес", "Suite C, Level 7, World Trust Tower, 50 Stanley Street, Central, Hong Kong"),
+)
+
+
+def support_url() -> str:
+    name = (settings.CONSTRUCTOR_SUPPORT_USERNAME or "").strip()
+    if not name or name.startswith("http"):
+        return name
+    return f"https://t.me/{name.lstrip('@')}"
+
+
+def legal_links() -> dict[str, str]:
+    """Документы по порядку показа; пустой адрес — документа нет."""
+    docs = {
+        "privacy": (settings.CONSTRUCTOR_PRIVACY_URL or "").strip(),
+        "terms": (settings.CONSTRUCTOR_TERMS_URL or "").strip(),
+        "requisites": (settings.CONSTRUCTOR_REQUISITES_URL or "").strip(),
+    }
+    return {key: url for key, url in docs.items() if url}

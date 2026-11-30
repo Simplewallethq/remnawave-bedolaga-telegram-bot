@@ -721,6 +721,12 @@ class Settings(BaseSettings):
     CONSTRUCTOR_WEBAPP_URL: str = ""
     # Живой пример VPN-бота для кнопки «Пример». Пусто — кнопки нет.
     CONSTRUCTOR_EXAMPLE_BOT_URL: str = ""
+    # Поддержка самого конструктора (кнопка «Поддержка» в боте и мини-аппе).
+    CONSTRUCTOR_SUPPORT_USERNAME: str = "@letosupportbot"
+    # Правовые документы Leto VPN, под которыми работает конструктор.
+    CONSTRUCTOR_PRIVACY_URL: str = "https://info.letovpn.com/privacy"
+    CONSTRUCTOR_TERMS_URL: str = "https://info.letovpn.com/terms"
+    CONSTRUCTOR_REQUISITES_URL: str = "https://info.letovpn.com/requisites"
     # Собранный фронтенд мини-аппа; веб-сервер отдаёт его по /constructor/.
     CONSTRUCTOR_WEBAPP_STATIC_PATH: str = "constructor_web/dist"
     # Сколько мини-апп принимает подпись Telegram (initData), с. Telegram Desktop

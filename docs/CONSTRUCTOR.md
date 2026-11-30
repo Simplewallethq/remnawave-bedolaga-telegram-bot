@@ -93,6 +93,10 @@ server {
   `assets/constructor/demo.png`, а не картинка основного бренда;
 - цены — месячные Solo/Plus/Pro с минимумами, длинные периоды — множителями
   `OWNER_PRICE_PERIOD_MULTIPLIERS`; скидок нет;
+- поддержка конструктора — `CONSTRUCTOR_SUPPORT_USERNAME` (@letosupportbot),
+  документы — `CONSTRUCTOR_PRIVACY_URL` / `_TERMS_URL` / `_REQUISITES_URL`
+  (сайт Leto VPN); реквизиты в боте — `service.REQUISITES`, как на сайте;
+- экран «Бот запущен» в боте показывает обложку бота владельца (или стандартную);
 - заработок, вывод в USDT TRC-20, курс и комиссия — как в платформе;
   о выплате владелец узнаёт в конструкторе, а если не открывал его — в
   боте-платформе.

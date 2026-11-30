@@ -290,6 +290,10 @@ html[data-nav-dir='back']::view-transition-new(root) {
   font-size: 13px;
   line-height: 18px;
 }
+.help-text a {
+  color: var(--accent-color);
+  text-decoration: none;
+}
 
 /* --- строки ---------------------------------------------------------------- */
 .tm-row {
@@ -1109,7 +1113,13 @@ input[type='number'] {
   color: var(--danger-color);
 }
 .tm-bottom-button[disabled] {
-  opacity: 0.5;
+  background: #3a3a3c;
+  color: #8e8e93;
+  cursor: default;
+}
+.tm-bottom-button[disabled]:active {
+  transform: none;
+  background: #3a3a3c;
 }
 
 /* шапка в браузере (в Telegram — нативная BackButton) */

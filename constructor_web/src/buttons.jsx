@@ -9,6 +9,9 @@ const Ctx = createContext(null)
 
 const DANGER = '#e3695d'
 const SECONDARY_BG = '#2c2c2e'
+// Telegram не меняет вид MainButton при is_active=false — неактивную красим сами.
+const DISABLED_BG = '#3a3a3c'
+const DISABLED_TEXT = '#8e8e93'
 
 export function ButtonsProvider({ children }) {
   const [main, setMain] = useState(null)
@@ -78,11 +81,12 @@ function NativeSync() {
       B.hide()
       return
     }
-    const color = main.danger ? DANGER : BUTTON_COLOR
+    const off = main.disabled && !main.progress
+    const color = off ? DISABLED_BG : main.danger ? DANGER : BUTTON_COLOR
     B.setParams({
       text: main.text,
       color,
-      text_color: '#ffffff',
+      text_color: off ? DISABLED_TEXT : '#ffffff',
       is_active: !main.disabled,
       is_visible: true,
       ...(WebApp.isVersionAtLeast('7.10') ? { has_shine_effect: false } : {}),

@@ -146,6 +146,22 @@ def example_btn(text: str = "Пример рабочего VPN-сервиса") 
     return Btn(text, url=url, style=PRIMARY, icon="eyes") if url else None
 
 
+def support_btn() -> Optional[Btn]:
+    url = service.support_url()
+    return Btn("Поддержка", url=url, icon="help") if url else None
+
+
+def docs_btn() -> Optional[Btn]:
+    return Btn("Документы", "g:docs", icon="doc") if service.legal_links() else None
+
+
+# Создание бота = согласие с документами Leto VPN.
+AGREEMENT = (
+    "<footer>Подключая бота, вы принимаете Пользовательское соглашение и Политику "
+    "конфиденциальности Leto VPN — они в разделе «Документы» главного меню.</footer>"
+)
+
+
 def money(kopeks: int) -> str:
     return f"{int(kopeks) // 100:,}".replace(",", " ") + " ₽"
 
@@ -204,6 +220,7 @@ async def main_screen(c: Ctx) -> Screen:
                      style=None if app_url() else SUCCESS, icon="robot")],
                 [Btn("Как это работает?", "g:how", icon="question")],
                 [example_btn()],
+                [support_btn(), docs_btn()],
             ],
         )
 
@@ -223,6 +240,7 @@ async def main_screen(c: Ctx) -> Screen:
             [app_btn()],
             [Btn("Создать ещё бота", "a:new", icon="plus")],
             [Btn("Как это работает?", "g:how", icon="question")],
+            [support_btn(), docs_btn()],
         ],
     )
 
@@ -267,9 +285,38 @@ async def how_screen(c: Ctx) -> Screen:
         [
             [app_btn()],
             [Btn("Создать бота в чате", "a:new", icon="robot")],
+            [support_btn(), docs_btn()],
             [example_btn("Пример"), Btn("Назад", "g:main")],
         ],
         cover="how",
+    )
+
+
+# ---------------------------------------------------------------- документы
+
+_DOC_TITLES = {
+    "privacy": "Политика конфиденциальности",
+    "terms": "Пользовательское соглашение",
+    "requisites": "Реквизиты",
+}
+
+
+@page("docs")
+async def docs_screen(c: Ctx) -> Screen:
+    links = service.legal_links()
+    rows = "".join(
+        f"<tr><td>{escape(label)}</td><td>{escape(value)}</td></tr>" for label, value in service.REQUISITES
+    )
+    return Screen(
+        f"<h2>{e('doc')} Документы</h2>"
+        "<p>Конструктор и VPN-сервис ваших ботов предоставляет Leto VPN. "
+        "Создавая и используя бота, вы принимаете Пользовательское соглашение "
+        "и Политику конфиденциальности.</p>"
+        f"<h3>Реквизиты</h3><table bordered compact>{rows}</table>",
+        [
+            *([Btn(_DOC_TITLES[key], url=url)] for key, url in links.items()),
+            [support_btn(), Btn("Назад", "g:main")],
+        ],
     )
 
 
@@ -313,7 +360,7 @@ async def token_screen(c: Ctx) -> Screen:
     return Screen(
         _head("tok") + c.alert()
         + "<p>Создайте бота в @BotFather командой <code>/newbot</code> и перешлите сюда его ответ с токеном.</p>"
-        + _HOW_TO + current,
+        + _HOW_TO + current + AGREEMENT,
         rows,
         cover="create",
     )
@@ -524,5 +571,6 @@ async def done_screen(c: Ctx) -> Screen:
             [app_btn("Управлять в приложении", row.id, style=PRIMARY)],
             [Btn("Главное меню", "g:main")],
         ],
-        cover="success",
+        # Баннер — обложка, которую увидят клиенты бота (своя или стандартная).
+        cover=f"file:{service.cover_path(row)}",
     )

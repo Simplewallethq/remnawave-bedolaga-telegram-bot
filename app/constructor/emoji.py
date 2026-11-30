@@ -15,6 +15,7 @@ CHARS = {
     "shield": "🛡", "rocket": "🚀", "eyes": "👀", "question": "❓", "robot": "🤖",
     "plus": "➕", "gear": "⚙️", "money": "💰", "cash": "💸", "check": "✅",
     "warn": "⚠️", "link": "🔗", "party": "🎉", "sparkles": "✨",
+    "help": "💬", "doc": "📄",
 }
 
 IDS = {

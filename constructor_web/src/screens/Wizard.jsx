@@ -217,7 +217,27 @@ function TokenStep({ draft, onDone }) {
           </Warning>
         </section>
       )}
+      <Agreement />
     </>
+  )
+}
+
+/** Подключение бота = согласие с документами Leto VPN. */
+function Agreement() {
+  const { config } = useData()
+  const { privacy, terms } = config.legal || {}
+  if (!privacy && !terms) return null
+  const link = (url, text) => (
+    <a href={url} onClick={(e) => { e.preventDefault(); openLink(url) }}>{text}</a>
+  )
+  return (
+    <section className="tm-section">
+      <p className="help-text">
+        Подключая бота, вы принимаете{' '}
+        {terms ? link(terms, 'Пользовательское соглашение') : 'Пользовательское соглашение'} и{' '}
+        {privacy ? link(privacy, 'Политику конфиденциальности') : 'Политику конфиденциальности'} Leto VPN.
+      </p>
+    </section>
   )
 }
 

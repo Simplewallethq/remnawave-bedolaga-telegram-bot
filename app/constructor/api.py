@@ -12,7 +12,6 @@ from __future__ import annotations
 import logging
 import zlib
 from decimal import Decimal
-from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
@@ -197,6 +196,8 @@ async def get_config() -> dict:
         "payout_fee_usdt": str(platform.payout_fee()),
         "max_bots": int(settings.OWNER_MAX_BOTS),
         "example_url": (settings.CONSTRUCTOR_EXAMPLE_BOT_URL or "").strip() or None,
+        "support_url": service.support_url() or None,
+        "legal": service.legal_links(),
     }
 
 
@@ -395,10 +396,7 @@ async def get_cover(row_id: int, db: AsyncSession = Depends(get_db)) -> FileResp
     row = await db.get(CopycatBot, row_id)
     if row is None or row.owner_user_id is None:
         raise fail("Нет обложки", status=404)
-    path = Path(settings.resolve_bot_logo(row.logo or service.DEFAULT_COVER))
-    if not path.is_file():
-        path = Path(service.DEFAULT_COVER)
-    return FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
+    return FileResponse(service.cover_path(row), headers={"Cache-Control": "public, max-age=86400"})
 
 
 @router.delete("/bots/{row_id}")
