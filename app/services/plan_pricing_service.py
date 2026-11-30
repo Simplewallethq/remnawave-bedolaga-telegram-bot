@@ -24,7 +24,8 @@ SUPPORTED_PERIOD_DAYS: List[int] = [30, 90, 360, 720]
 def resolve_pricing_cohort(db_user) -> str:
     """Pricing cohort for a user: 'scheme:<id>' when the bot they are buying in has
     a price scheme (see price_scheme_service), else 'new' if they registered at/after
-    the new-pricing cutoff, else 'legacy'. None-safe — missing user/created_at/cutoff
+    the new-pricing cutoff, else 'legacy'. A 'new' user from the app/site e-mail sale
+    gets the sale's scheme cohort instead (see email_sale_service). None-safe — missing user/created_at/cutoff
     falls back to 'legacy' (the grandfathered, current-prices set)."""
     from app.services.price_scheme_service import scheme_cohort, scheme_for_user
 
@@ -32,6 +33,17 @@ def resolve_pricing_cohort(db_user) -> str:
     if scheme is not None:
         return scheme_cohort(scheme.id)
 
+    cohort = _registration_cohort(db_user)
+    if cohort == "new":
+        from app.services import email_sale_service
+
+        sale_cohort = email_sale_service.cohort_for(db_user, cohort)
+        if sale_cohort is not None:
+            return sale_cohort
+    return cohort
+
+
+def _registration_cohort(db_user) -> str:
     override = str(getattr(db_user, "tariff_pricing_cohort_override", None) or "").lower()
     if override in ("new", "legacy"):
         return override

@@ -17,7 +17,12 @@ from app.config import PERIOD_PRICES, settings
 from app.database.crud.device_link import get_subscription_by_device_id
 from app.database.models import User
 from app.handlers.subscription.purchase import user_uses_tariffs
-from app.services.plan_pricing_service import list_active_plans, resolve_pricing_cohort
+from app.services import email_sale_service
+from app.services.plan_pricing_service import (
+    list_active_plans,
+    resolve_pricing_cohort,
+    select_prices_for_cohort,
+)
 from app.services.cold_solo_offer_service import cold_solo_offer_service
 from app.services.legacy_pro_offer_service import legacy_pro_offer_service
 
@@ -46,8 +51,8 @@ async def _build_plan_items(
     db: AsyncSession | None = None,
     user: User | None = None,
 ) -> list[PlanItem]:
-    """Serialize plans, keeping only the price rows visible to `cohort` (rows tagged
-    'all' plus the cohort's own). Defaults to 'new' — the public current catalog."""
+    """Serialize plans with the prices `cohort` pays (rows tagged 'all' plus the
+    cohort's own, or a price scheme's). Defaults to 'new' — the public current catalog."""
     items: list[PlanItem] = []
     for plan in plans:
         price_items: list[PlanPriceItem] = []
@@ -75,21 +80,19 @@ async def _build_plan_items(
                     offer_type = getattr(offer, "notification_type", None)
                     offer_original_price = legacy_pro_offer_service.ORIGINAL_PRICE_KOPEKS
 
-        for p in plan.prices:
-            if getattr(p, "audience", "all") not in ("all", cohort):
-                continue
-            if offer_price is not None and p.period_days == legacy_pro_offer_service.PERIOD_DAYS:
+        for period_days, price_kopeks in sorted(select_prices_for_cohort(plan, cohort).items()):
+            if offer_price is not None and period_days == legacy_pro_offer_service.PERIOD_DAYS:
                 price_items.append(
                     PlanPriceItem(
-                        period_days=p.period_days,
+                        period_days=period_days,
                         price_kopeks=offer_price,
-                        original_price_kopeks=offer_original_price or p.price_kopeks,
+                        original_price_kopeks=offer_original_price or price_kopeks,
                         offer_type=offer_type,
                     )
                 )
             else:
                 price_items.append(
-                    PlanPriceItem(period_days=p.period_days, price_kopeks=p.price_kopeks)
+                    PlanPriceItem(period_days=period_days, price_kopeks=price_kopeks)
                 )
 
         items.append(
@@ -159,7 +162,10 @@ async def list_plans(
     and gate which client features to enable for each tier.
     """
     plans = await list_active_plans(db)
-    return PlansListResponse(plans=await _build_plan_items(plans))
+    # Каталог без юзера teleVpn показывает юзерам приложения без привязанного
+    # устройства — они все по емейлу, поэтому на время акции отдаём её цены.
+    cohort = email_sale_service.scheme_cohort() or "new"
+    return PlansListResponse(plans=await _build_plan_items(plans, cohort))
 
 
 @router.get(

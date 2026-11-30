@@ -291,6 +291,14 @@ class Settings(BaseSettings):
     CYBER_MONDAY_FROM: Optional[str] = None
     CYBER_MONDAY_UNTIL: Optional[str] = "2026-11-30T20:59:00"
 
+    # Чёрная пятница для юзеров приложения и сайта (app/services/email_sale_service.py):
+    # юзерам без Telegram из когорты new отдаются цены схемы EMAIL_SALE_SCHEME.
+    # Окно [FROM, UNTIL), ISO, naive = UTC; пустая схема или UNTIL — выключено.
+    # 2026-12-01T21:00:00 UTC = 00:00 МСК среды (до 23:59 вторника включительно).
+    EMAIL_SALE_SCHEME: Optional[str] = "email-bf-2026-12-01"
+    EMAIL_SALE_FROM: Optional[str] = None
+    EMAIL_SALE_UNTIL: Optional[str] = "2026-12-01T21:00:00"
+
     # Разовый перевод легаси-подписок (plan_id IS NULL) на тарифы при старте бота.
     # off   — выключено (по умолчанию; чужие инсталляции не должны мигрировать внезапно)
     # dry   — только отчёт в логах, БД и панель не трогаем
