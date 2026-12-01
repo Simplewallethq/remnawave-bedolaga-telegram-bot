@@ -73,10 +73,24 @@ class PurchaseRequest(BaseModel):
         default=None,
         description="Способ доплаты при нехватке баланса: card | sbp | crypto",
     )
+    dedicated_ip: bool = Field(
+        default=False,
+        alias="dedicatedIp",
+        description="Добавить выделенный IP на весь оплачиваемый период",
+    )
+
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class AutoRenewRequest(BaseModel):
     enabled: bool
+
+
+class DedicatedIpPurchaseRequest(BaseModel):
+    method: Optional[str] = Field(
+        default=None,
+        description="Способ доплаты при нехватке баланса: card | sbp | crypto",
+    )
 
 
 class WithdrawalCreateRequest(BaseModel):

@@ -133,13 +133,12 @@ async def show_dedicated_ip(
         text = texts.t(
             "DEDICATED_IP_TEASER",
             "🔒 <b>Выделенный IP</b>\n\n"
-            "Личный IP-адрес ({country}) — только для тебя.\n"
-            "Подключается к платной подписке: выбери тариф,\n"
-            "и IP можно будет добавить прямо при оплате.",
+            "Личный IP-адрес ({country}) — только для тебя: без капч и блокировок из-за чужих нарушений.\n\n"
+            "Подключается к платной подписке — выбери тариф и добавь IP прямо при оплате.",
         ).format(country=country)
         rows = [
-            [_btn(texts.t("DEDICATED_IP_CHOOSE_TARIFF_BUTTON", "Выбрать тариф"), "subscription_tariffs")],
-            [_btn(texts.t("DEDICATED_IP_INFO_BUTTON", "Как работает и для чего нужен"), "dip_info")],
+            [_btn(texts.t("DEDICATED_IP_CHOOSE_TARIFF_BUTTON", "💳 Выбрать тариф"), "subscription_tariffs")],
+            [_btn(texts.t("DEDICATED_IP_INFO_BUTTON", "❓ Как работает и для чего нужен"), "dip_info")],
             *back_rows,
         ]
         await _render(target, text, rows, is_message=is_message)
@@ -149,10 +148,9 @@ async def show_dedicated_ip(
     text = texts.t(
         "DEDICATED_IP_OFFER",
         "🔒 <b>Выделенный IP</b>\n\n"
-        "Личный IP-адрес ({country}) — только для тебя.\n"
-        "Меньше капч и блокировок из-за чужих нарушений.\n\n"
-        "До конца подписки (до {date}): {price}\n"
-        "Дальше: +{monthly}/мес к подписке, отключить можно в любой момент.",
+        "Личный IP-адрес ({country}) — только для тебя: меньше капч и блокировок из-за чужих нарушений.\n\n"
+        "💰 До конца подписки (до {date}): <b>{price}</b>\n"
+        "🔄 Дальше: +{monthly}/мес к подписке, отключить можно в любой момент.",
     ).format(
         country=country,
         date=_date(subscription.end_date),
@@ -160,8 +158,8 @@ async def show_dedicated_ip(
         monthly=dip.format_rub(dip.price_per_month_kopeks()),
     )
     rows = [
-        [_btn(texts.t("DEDICATED_IP_CONNECT_BUTTON", "Подключить выделенный IP"), "dip_buy")],
-        [_btn(texts.t("DEDICATED_IP_INFO_BUTTON", "Как работает и для чего нужен"), "dip_info")],
+        [_btn(texts.t("DEDICATED_IP_CONNECT_BUTTON", "✅ Подключить выделенный IP"), "dip_buy")],
+        [_btn(texts.t("DEDICATED_IP_INFO_BUTTON", "❓ Как работает и для чего нужен"), "dip_info")],
         *back_rows,
     ]
     await _render(target, text, rows, is_message=is_message)
@@ -184,7 +182,7 @@ async def _show_my_ip(target, db_user: User, db: AsyncSession, slot: DedicatedIp
         if dip.subscription_is_eligible(subscription):
             price = dip.price_for_remaining_kopeks(subscription.end_date)
             rows.append([_btn(
-                texts.t("DEDICATED_IP_RETURN_BUTTON", "Вернуть IP до {date} — {price}").format(
+                texts.t("DEDICATED_IP_RETURN_BUTTON", "🔒 Вернуть IP до {date} — {price}").format(
                     date=_date(subscription.end_date), price=dip.format_rub(price)
                 ),
                 "dip_buy",
@@ -199,12 +197,12 @@ async def _show_my_ip(target, db_user: User, db: AsyncSession, slot: DedicatedIp
         renew_line = texts.t(
             "DEDICATED_IP_RENEW_ON", "Продление: вместе с подпиской, +{monthly}/мес"
         ).format(monthly=dip.format_rub(dip.price_per_month_kopeks()))
-        toggle = _btn(texts.t("DEDICATED_IP_DISABLE_BUTTON", "Отключить выделенный IP"), "dip_off")
+        toggle = _btn(texts.t("DEDICATED_IP_DISABLE_BUTTON", "🚫 Отключить выделенный IP"), "dip_off")
     else:
         renew_line = texts.t(
             "DEDICATED_IP_RENEW_OFF", "Продление: отключено, IP работает до {date}"
         ).format(date=_date(slot.paid_until))
-        toggle = _btn(texts.t("DEDICATED_IP_ENABLE_BUTTON", "Включить продление"), "dip_on")
+        toggle = _btn(texts.t("DEDICATED_IP_ENABLE_BUTTON", "🔄 Включить продление"), "dip_on")
 
     text = texts.t(
         "DEDICATED_IP_MY_SCREEN",
@@ -215,7 +213,7 @@ async def _show_my_ip(target, db_user: User, db: AsyncSession, slot: DedicatedIp
         "В приложении выбери сервер «🔒 Мой IP».",
     ).format(ip=slot.ip, country=country, date=_date(slot.paid_until), renew_line=renew_line)
     rows = [
-        [_btn(texts.t("DEDICATED_IP_HOWTO_BUTTON", "Как подключиться"), "howto")],
+        [_btn(texts.t("DEDICATED_IP_HOWTO_BUTTON", "📲 Как подключиться"), "howto")],
         [toggle],
         back,
     ]
@@ -231,22 +229,26 @@ async def handle_dedicated_ip_info(callback: types.CallbackQuery, db_user: User,
     texts = get_texts(db_user.language)
     text = texts.t(
         "DEDICATED_IP_INFO",
-        "Обычно один IP-адрес VPN делят сотни людей. Если кто-то\n"
-        "из них нарушает правила, сервисы начинают показывать капчи\n"
-        "или блокируют адрес целиком — и тебя заодно.\n\n"
-        "Выделенный IP — адрес только для тебя. Пригодится, если:\n"
-        "• Google, ChatGPT, Instagram постоянно просят капчу\n"
-        "• сервисы блокируют вход «с подозрительного адреса»\n"
-        "• нужен постоянный IP для работы или белых списков\n\n"
-        "После оплаты в приложении появится сервер «🔒 Мой IP».",
-    )
+        "🔒 <b>Выделенный IP: как работает и зачем</b>\n\n"
+        "Обычный VPN-сервер с одним IP-адресом делят сотни людей. Если кто-то из них "
+        "нарушает правила, сайты начинают показывать капчи или блокируют адрес целиком — "
+        "и тебя заодно.\n\n"
+        "Выделенный IP — адрес ({country}), которым пользуешься только ты.\n\n"
+        "<b>Пригодится, если:</b>\n"
+        "🤖 Google, ChatGPT, Instagram постоянно просят капчу\n"
+        "⛔️ сервисы не пускают «с подозрительного адреса»\n"
+        "💼 нужен постоянный IP для работы или белых списков\n\n"
+        "<b>Как пользоваться:</b> после оплаты в приложении появится сервер «🔒 Мой IP». "
+        "Выбирай его, когда нужен свой адрес, в остальное время — любые обычные серверы.\n\n"
+        "💰 {monthly}/мес, продлевается вместе с подпиской, отключить можно в любой момент.",
+    ).format(country=dip.country_label(), monthly=dip.format_rub(dip.price_per_month_kopeks()))
     subscription = getattr(db_user, "subscription", None)
     rows = []
     if dip.is_feature_enabled_for(db_user) and await dip.count_free_slots(db) > 0:
         if dip.subscription_is_eligible(subscription):
-            rows.append([_btn(texts.t("DEDICATED_IP_CONNECT_BUTTON", "Подключить выделенный IP"), "dip_buy")])
+            rows.append([_btn(texts.t("DEDICATED_IP_CONNECT_BUTTON", "✅ Подключить выделенный IP"), "dip_buy")])
         else:
-            rows.append([_btn(texts.t("DEDICATED_IP_CHOOSE_TARIFF_BUTTON", "Выбрать тариф"), "subscription_tariffs")])
+            rows.append([_btn(texts.t("DEDICATED_IP_CHOOSE_TARIFF_BUTTON", "💳 Выбрать тариф"), "subscription_tariffs")])
     rows.append([_btn(texts.t("BACK_BUTTON", "⬅️ Назад"), MENU_CALLBACK)])
     await _render(callback, text, rows)
     await callback.answer()
@@ -349,8 +351,8 @@ def _ready_text(user: User, slot: DedicatedIpSlot) -> str:
 def _ready_rows(user: User) -> list:
     texts = get_texts(user.language)
     return [
-        [_btn(texts.t("DEDICATED_IP_HOWTO_BUTTON", "Как подключиться"), "howto")],
-        [_btn(texts.t("DEDICATED_IP_TO_MENU_BUTTON", "В меню"), "back_to_menu")],
+        [_btn(texts.t("DEDICATED_IP_HOWTO_BUTTON", "📲 Как подключиться"), "howto")],
+        [_btn(texts.t("DEDICATED_IP_TO_MENU_BUTTON", "🏠 В меню"), "back_to_menu")],
     ]
 
 
@@ -390,8 +392,8 @@ async def handle_dedicated_ip_off(callback: types.CallbackQuery, db_user: User, 
         "Подписка на VPN останется как есть. Деньги за оставшиеся дни не возвращаются.",
     ).format(date=_date(slot.paid_until))
     rows = [
-        [_btn(texts.t("DEDICATED_IP_OFF_YES", "Да, отключить"), "dip_off_yes")],
-        [_btn(texts.t("DEDICATED_IP_OFF_NO", "Оставить"), MENU_CALLBACK)],
+        [_btn(texts.t("DEDICATED_IP_OFF_YES", "🚫 Да, отключить"), "dip_off_yes")],
+        [_btn(texts.t("DEDICATED_IP_OFF_NO", "↩️ Оставить IP"), MENU_CALLBACK)],
     ]
     await _render(callback, text, rows)
     await callback.answer()

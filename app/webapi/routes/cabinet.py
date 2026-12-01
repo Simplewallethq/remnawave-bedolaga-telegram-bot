@@ -44,13 +44,14 @@ from app.database.crud.user import (
 from app.database.crud.withdrawal import get_user_withdrawals
 from app.utils.user_utils import is_rays_shop_available_for
 from app.database.models import (
+    DedicatedIpSlot,
     PaymentMethod,
     SubscriptionStatus,
     TransactionType,
     User,
     UserStatus,
 )
-from app.services import cabinet_service, withdrawal_service
+from app.services import cabinet_service, dedicated_ip_service, withdrawal_service
 from app.services.cabinet_auth_service import cabinet_auth_service
 from app.services.cabinet_notification_service import cabinet_notification_hub
 from app.services.payment_service import PaymentService
@@ -70,6 +71,7 @@ from app.webapi.cabinet_dependencies import get_current_cabinet_user
 from app.webapi.dependencies import get_db_session
 from app.webapi.schemas.cabinet import (
     AutoRenewRequest,
+    DedicatedIpPurchaseRequest,
     LoginCodeRequest,
     LoginRequest,
     OtpRequestRequest,
@@ -561,7 +563,16 @@ async def purchase(
     if not subscription:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="No subscription to upgrade")
 
-    if user.balance_kopeks < price_kopeks:
+    # Выделенный IP на весь период тарифа — как кнопка на счёте в боте. Списывается
+    # отдельно после оформления тарифа (dedicated_ip_service.apply_after_tariff).
+    ip_kopeks = 0
+    if payload.dedicated_ip:
+        addon = await dedicated_ip_service.invoice_addon(db, user, period_days)
+        if not addon["available"]:
+            raise HTTPException(status.HTTP_409_CONFLICT, detail="Dedicated IP unavailable")
+        ip_kopeks = int(addon["price_kopeks"])
+
+    if user.balance_kopeks < price_kopeks + ip_kopeks:
         method = (payload.method or "").strip().lower()
         if method == "crypto":
             if not settings.is_heleket_cabinet_enabled():
@@ -583,6 +594,7 @@ async def purchase(
             ),
             fixed_offer=fixed_offer,
             payment_method=method,
+            dedicated_ip_kopeks=ip_kopeks if payload.dedicated_ip else None,
         )
 
     old_end_date = subscription.end_date
@@ -648,8 +660,120 @@ async def purchase(
     except Exception:
         logger.exception("Ошибка синхронизации подписки %s", subscription.id)
 
+    if ip_kopeks > 0:
+        await dedicated_ip_service.apply_after_tariff(
+            db,
+            user,
+            subscription,
+            period_days,
+            price_kopeks=ip_kopeks,
+            source=dedicated_ip_service.SOURCE_CABINET,
+        )
+
     await db.refresh(user)
     return {"subscription": cabinet_service.build_subscription(user)}
+
+
+# ── Выделенный IP (Trello #141/#155) ─────────────────────────────────────
+
+@router.get("/dedicated-ip")
+async def get_dedicated_ip(
+    db: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_cabinet_user),
+) -> Dict[str, Any]:
+    """Состояние и цены выделенного IP — для оффера в приложении и на сайте."""
+    return {"dedicatedIp": await dedicated_ip_service.cabinet_state(db, user)}
+
+
+@router.post("/dedicated-ip/purchase")
+async def purchase_dedicated_ip(
+    payload: DedicatedIpPurchaseRequest,
+    db: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_cabinet_user),
+) -> Dict[str, Any]:
+    """Подключить (или вернуть удерживаемый) IP к действующей платной подписке до её конца.
+
+    Хватает баланса — списываем и сразу отдаём ``dedicatedIp``. Не хватает — нужен
+    ``method`` (card | sbp | crypto): сохраняем intent-корзину ``dedicated_ip`` и отдаём
+    ``paymentUrl``; после оплаты IP выдаёт общий обработчик пополнений.
+    """
+    from app.services.user_cart_service import user_cart_service
+
+    if not dedicated_ip_service.is_feature_enabled_for(user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="Dedicated IP unavailable")
+    subscription = user.subscription
+    if not dedicated_ip_service.subscription_is_eligible(subscription):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Paid subscription required")
+    slot = await dedicated_ip_service.get_user_slot(db, user.id)
+    if slot is not None and slot.status == DedicatedIpSlot.STATUS_ACTIVE:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="Dedicated IP already active")
+    if slot is None and await dedicated_ip_service.count_free_slots(db) <= 0:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="Dedicated IP sold out")
+    price = dedicated_ip_service.price_for_remaining_kopeks(subscription.end_date)
+    if price <= 0:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Paid subscription required")
+
+    if user.balance_kopeks >= price:
+        try:
+            await dedicated_ip_service.charge_and_apply(
+                db,
+                user,
+                subscription,
+                price_kopeks=price,
+                source=dedicated_ip_service.SOURCE_CABINET,
+            )
+        except dedicated_ip_service.NoFreeSlotError:
+            raise HTTPException(status.HTTP_409_CONFLICT, detail="Dedicated IP sold out")
+        except dedicated_ip_service.InsufficientBalanceError:
+            raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, detail="Insufficient balance")
+        refreshed = await get_user_by_id(db, user.id) or user
+        return {
+            "dedicatedIp": await dedicated_ip_service.cabinet_state(db, refreshed),
+            "subscription": cabinet_service.build_subscription(refreshed),
+        }
+
+    method = (payload.method or "").strip().lower()
+    if method == "crypto":
+        if not (settings.is_heleket_cabinet_enabled() or settings.is_cryptobot_enabled()):
+            raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, detail="Insufficient balance")
+    elif method not in {"card", "sbp"}:
+        raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, detail="Insufficient balance")
+
+    cart = {
+        "cart_mode": "dedicated_ip",
+        "intent": True,
+        "total_price": price,
+        "subscription_end": subscription.end_date.isoformat(),
+        "source": dedicated_ip_service.SOURCE_CABINET,
+    }
+    ttl = max(3600, settings.get_heleket_lifetime() + 300) if method == "crypto" else 3600
+    if not await user_cart_service.save_user_cart(user.id, cart, ttl=ttl):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="Unable to prepare checkout")
+
+    from app.services.tariff_partial_payment_service import clamp_invoice_amount
+
+    shortfall = price - user.balance_kopeks
+    invoice_method = "heleket" if method == "crypto" else "auto"
+    amount = clamp_invoice_amount(invoice_method, shortfall, "cabinet")
+    try:
+        return await _create_topup_payment(db, user, method, amount)
+    except Exception:
+        await user_cart_service.delete_user_cart(user.id)
+        raise
+
+
+@router.post("/dedicated-ip/autorenew")
+async def set_dedicated_ip_autorenew(
+    payload: AutoRenewRequest,
+    db: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_cabinet_user),
+) -> Dict[str, Any]:
+    """Включить/выключить продление IP вместе с подпиской (IP работает до paidUntil)."""
+    slot = await dedicated_ip_service.get_user_slot(db, user.id)
+    if slot is None or slot.status != DedicatedIpSlot.STATUS_ACTIVE:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="No active dedicated IP")
+    await dedicated_ip_service.set_autorenew(db, slot, payload.enabled)
+    return {"dedicatedIp": await dedicated_ip_service.cabinet_state(db, user)}
 
 
 # ── Баланс / транзакции / пополнение ─────────────────────────────────────
@@ -689,6 +813,7 @@ async def _create_cabinet_tariff_payment(
     base_price_kopeks: Optional[int],
     fixed_offer: Any = None,
     payment_method: str = "crypto",
+    dedicated_ip_kopeks: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Create a cabinet checkout that completes the saved tariff intent.
 
@@ -751,6 +876,11 @@ async def _create_cabinet_tariff_payment(
                 "price_override_kopeks": int(price_kopeks),
             }
         )
+    ip_kopeks = int(dedicated_ip_kopeks or 0)
+    if dedicated_ip_kopeks is not None:
+        # Как в боте: total_price — только тариф, IP списывается после него.
+        cart_data["dedicated_ip"] = ip_kopeks > 0
+        cart_data["dedicated_ip_kopeks"] = ip_kopeks
 
     if tariff_op == "purchase":
         partial = build_partial_breakdown(
@@ -777,7 +907,7 @@ async def _create_cabinet_tariff_payment(
     # A prorated downgrade/switch can already be covered by the existing
     # balance even though the full target-plan price is higher. Complete it
     # immediately instead of creating a zero-value invoice.
-    shortfall_kopeks = max(0, checkout_price_kopeks - user.balance_kopeks)
+    shortfall_kopeks = max(0, checkout_price_kopeks + ip_kopeks - user.balance_kopeks)
     if shortfall_kopeks == 0:
         completed = await auto_purchase_saved_cart_after_topup(db, user)
         if not completed:

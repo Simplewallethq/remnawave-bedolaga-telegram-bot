@@ -37,6 +37,7 @@ SOURCE_BOT = "bot"
 SOURCE_SUPPORT = "ip_support"
 SOURCE_TARIFF = "tariff_checkout"
 SOURCE_AUTOPAY = "autopay"
+SOURCE_CABINET = "cabinet"  # кабинет: сайт и мобильное приложение
 
 _CHOICE_KEY = "dedicated_ip_choice:{user_id}"
 _CHOICE_TTL = 3600
@@ -291,6 +292,61 @@ async def invoice_addon(db: AsyncSession, user: User, period_days: int) -> dict:
         "price_kopeks": price_for_period_kopeks(period_days),
     }
 
+
+
+def _iso(value: Optional[datetime]) -> Optional[str]:
+    return value.isoformat() if value is not None else None
+
+
+async def cabinet_state(db: AsyncSession, user: User) -> dict:
+    """Состояние выделенного IP для кабинета (сайт, мобильное приложение).
+
+    ``state``:
+      * ``unavailable`` — фича выключена для юзера (копикет, только админам) — ничего не показывать;
+      * ``sold_out``    — своего IP нет и свободных слотов нет — оффер не показывать;
+      * ``none``        — можно купить (``eligible`` — есть платная подписка, иначе сначала тариф);
+      * ``active``      — IP оплачен до ``paidUntil``;
+      * ``hold``        — не продлён, адрес держим до ``holdUntil``, можно вернуть.
+    """
+    subscription = await _user_subscription(db, user) if user is not None else None
+    eligible = subscription_is_eligible(subscription)
+    data = {
+        "state": "unavailable",
+        "eligible": eligible,
+        "country": country_label(),
+        "serverName": "🔒 Мой IP",
+        "monthlyPriceKopeks": price_per_month_kopeks(),
+        "periodPrices": [
+            {"periodDays": days, "priceKopeks": price_for_period_kopeks(days)}
+            for days in (30, 90, 180, 360, 720)
+        ],
+        "priceKopeks": None,
+        "priceUntil": None,
+        "ip": None,
+        "paidUntil": None,
+        "holdUntil": None,
+        "autorenew": None,
+    }
+    if not is_feature_enabled_for(user):
+        return data
+    if eligible:
+        data["priceKopeks"] = price_for_remaining_kopeks(subscription.end_date)
+        data["priceUntil"] = _iso(subscription.end_date)
+
+    slot = await get_user_slot(db, user.id)
+    if slot is not None:
+        data.update(
+            {
+                "state": "active" if slot.status == DedicatedIpSlot.STATUS_ACTIVE else "hold",
+                "ip": slot.ip,
+                "paidUntil": _iso(slot.paid_until),
+                "holdUntil": _iso(slot.hold_until),
+                "autorenew": bool(slot.autorenew),
+            }
+        )
+        return data
+    data["state"] = "none" if await count_free_slots(db) > 0 else "sold_out"
+    return data
 
 # ---------------------------------------------------------------- выдача / продление
 
