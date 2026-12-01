@@ -39,6 +39,7 @@ GATEWAY_WATA = "wata"
 GATEWAY_YOOKASSA = "yookassa"
 GATEWAY_ONEPAYMENT = "onepayment"
 GATEWAY_AURAPAY = "aurapay"
+GATEWAY_SMERCH = "smerch"
 
 ROUTED_GATEWAYS: tuple = (
     GATEWAY_PLATEGA,
@@ -46,6 +47,7 @@ ROUTED_GATEWAYS: tuple = (
     GATEWAY_YOOKASSA,
     GATEWAY_ONEPAYMENT,
     GATEWAY_AURAPAY,
+    GATEWAY_SMERCH,
 )
 
 # Поверхности — используются и для поэтапного выката, и для сегментации статистики.
@@ -97,6 +99,7 @@ class PaymentGatewayRouter:
         ),
         GATEWAY_ONEPAYMENT: ("payment_url", "order_id", "check_onepayment_"),
         GATEWAY_AURAPAY: ("payment_url", "invoice_id", "check_aurapay_"),
+        GATEWAY_SMERCH: ("payment_url", "invoice_id", "check_smerch_"),
     }
 
     # ------------------------------------------------------------------ состояние
@@ -159,6 +162,9 @@ class PaymentGatewayRouter:
                 int(settings.AURAPAY_MIN_AMOUNT_KOPEKS),
                 int(settings.AURAPAY_MAX_AMOUNT_KOPEKS),
             )
+        if gateway == GATEWAY_SMERCH:
+            return GatewayLimits(gateway, settings.SMERCH_MIN_AMOUNT_KOPEKS,
+                                 settings.SMERCH_MAX_AMOUNT_KOPEKS)
         raise ValueError(f"Неизвестный шлюз: {gateway}")
 
     def gateway_sources(self, gateway: str) -> Optional[set]:
@@ -201,6 +207,8 @@ class PaymentGatewayRouter:
             return settings.is_onepayment_enabled()
         if gateway == GATEWAY_AURAPAY:
             return settings.is_aurapay_enabled()
+        if gateway == GATEWAY_SMERCH:
+            return settings.is_smerch_enabled() and settings.is_smerch_bot_allowed(bot_id)
         return False
 
     def enabled_gateways(
@@ -376,6 +384,14 @@ class PaymentGatewayRouter:
             metadata=metadata,
         )
 
+    async def _create_smerch(
+        self, payment_service, db, user, amount_kopeks, description, language, metadata
+    ):
+        return await payment_service.create_smerch_payment(
+            db, user_id=user.id, amount_kopeks=amount_kopeks,
+            description=description, language=language, metadata=metadata,
+        )
+
     async def _create_aurapay(
         self, payment_service, db, user, amount_kopeks, description, language, metadata
     ):
@@ -414,6 +430,7 @@ class PaymentGatewayRouter:
             GATEWAY_YOOKASSA: self._create_yookassa,
             GATEWAY_ONEPAYMENT: self._create_onepayment,
             GATEWAY_AURAPAY: self._create_aurapay,
+            GATEWAY_SMERCH: self._create_smerch,
         }[gateway]
 
     # ------------------------------------------------------------ создание счёта
@@ -703,6 +720,7 @@ class PaymentGatewayRouter:
 
         from app.database.models import (
             AurapayPayment,
+            SmerchPayment,
             OnePaymentPayment,
             PlategaPayment,
             WataPayment,
@@ -715,6 +733,7 @@ class PaymentGatewayRouter:
             GATEWAY_YOOKASSA: YooKassaPayment,
             GATEWAY_ONEPAYMENT: OnePaymentPayment,
             GATEWAY_AURAPAY: AurapayPayment,
+            GATEWAY_SMERCH: SmerchPayment,
         }.get(routed.gateway)
 
         if model is None or routed.local_payment_id is None:

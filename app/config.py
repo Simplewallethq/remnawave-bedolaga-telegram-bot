@@ -542,6 +542,38 @@ class Settings(BaseSettings):
     # универсальную страницу Platega.
     ONEPAYMENT_CARD_BUTTON_ENABLED: bool = True
 
+    # Smerch: СБП, только явно разрешённые витрины.
+    SMERCH_ENABLED: bool = False
+    SMERCH_API_KEY: Optional[str] = None
+    SMERCH_MERCHANT_ID: Optional[str] = None
+    SMERCH_WEBHOOK_SECRET: Optional[str] = None
+    SMERCH_BASE_URL: str = "https://api.smerch.io/api/v1"
+    SMERCH_ALLOWED_BOT_IDS: str = ""
+    SMERCH_MIN_AMOUNT_KOPEKS: int = 1000
+    SMERCH_MAX_AMOUNT_KOPEKS: int = 10000000
+    SMERCH_REQUEST_TIMEOUT: int = 30
+    SMERCH_WEBHOOK_PATH: str = "/smerch-webhook"
+    PAYMENT_ROUTER_WEIGHT_SMERCH: int = 0
+
+    def is_smerch_configured(self) -> bool:
+        secret = self.SMERCH_WEBHOOK_SECRET or ""
+        return bool(self.SMERCH_API_KEY and secret and "*" not in secret and "…" not in secret)
+
+    def is_smerch_enabled(self) -> bool:
+        return bool(self.SMERCH_ENABLED) and self.is_smerch_configured()
+
+    def is_smerch_bot_allowed(self, bot_id: Optional[int]) -> bool:
+        allowed = {part.strip() for part in self.SMERCH_ALLOWED_BOT_IDS.split(",") if part.strip()}
+        return bot_id is not None and str(bot_id) in allowed
+
+    def get_smerch_display_name(self) -> str:
+        return "Smerch"
+
+    def get_smerch_webhook_url(self) -> Optional[str]:
+        if self.WEBHOOK_URL:
+            return f"{self.WEBHOOK_URL.rstrip('/')}{self.SMERCH_WEBHOOK_PATH}"
+        return None
+
     # --- AuraPay (карта / СБП на странице кассы) ---
     # Подключается только через роутер платежей. Глобальный вес 0: шлюз
     # выпадает лишь там, где его вес задан у витрины или её группы
@@ -1972,6 +2004,7 @@ class Settings(BaseSettings):
             "yookassa": self.PAYMENT_ROUTER_WEIGHT_YOOKASSA,
             "onepayment": self.PAYMENT_ROUTER_WEIGHT_ONEPAYMENT,
             "aurapay": self.PAYMENT_ROUTER_WEIGHT_AURAPAY,
+            "smerch": self.PAYMENT_ROUTER_WEIGHT_SMERCH,
         }
         weights = {}
         for gateway, value in raw.items():

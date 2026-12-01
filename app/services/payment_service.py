@@ -31,6 +31,7 @@ from app.services.payment import (
     WataPaymentMixin,
     OnePaymentPaymentMixin,
     AurapayPaymentMixin,
+    SmerchPaymentMixin,
 )
 from app.services.payment.cloudpayments import CloudPaymentsPaymentMixin
 from app.services.yookassa_service import YooKassaService
@@ -461,6 +462,7 @@ class PaymentService(
     WataPaymentMixin,
     OnePaymentPaymentMixin,
     AurapayPaymentMixin,
+    SmerchPaymentMixin,
     CloudPaymentsPaymentMixin,
 ):
     """Основной интерфейс платежей, делегирующий работу специализированным mixin-ам."""

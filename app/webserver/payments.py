@@ -189,6 +189,14 @@ async def _process_payment_service_callback(
             pass
 
 
+async def _process_smerch_service_callback(payment_service, payload: dict) -> bool:
+    # Исключение должно откатить незавершённую транзакцию, а не продвинуть
+    # get_db() через его успешный выход с commit.
+    from app.database.database import AsyncSessionLocal
+    async with AsyncSessionLocal() as db:
+        return await payment_service.process_smerch_webhook(db, payload)
+
+
 async def _parse_pal24_payload(request: Request) -> dict[str, str]:
     try:
         if request.headers.get("content-type", "").startswith("application/json"):
@@ -692,6 +700,37 @@ def create_payment_router(bot: Bot, payment_service: PaymentService) -> APIRoute
                 {"status": "error", "reason": "not_processed"},
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
+
+        routes_registered = True
+
+    if settings.is_smerch_configured():
+        from app.services.smerch_service import SmerchService
+        smerch_service = SmerchService()
+
+        @router.get(settings.SMERCH_WEBHOOK_PATH)
+        async def smerch_health() -> JSONResponse:
+            return JSONResponse({"status": "ok", "service": "smerch_webhook",
+                                 "enabled": settings.is_smerch_enabled()})
+
+        @router.post(settings.SMERCH_WEBHOOK_PATH)
+        async def smerch_webhook(request: Request) -> JSONResponse:
+            raw_body = await request.body()
+            if not smerch_service.verify_webhook(raw_body, request.headers):
+                return JSONResponse({"status": "error", "reason": "invalid_signature"}, status_code=401)
+            try:
+                payload = json.loads(raw_body)
+            except (ValueError, UnicodeDecodeError):
+                return JSONResponse({"status": "error", "reason": "invalid_payload"}, status_code=400)
+            if not isinstance(payload, dict):
+                return JSONResponse({"status": "error", "reason": "invalid_payload"}, status_code=400)
+            payload["_webhook_id"] = request.headers["X-Webhook-Id"]
+            try:
+                success = await _process_smerch_service_callback(payment_service, payload)
+            except Exception:
+                logger.exception("Не удалось обработать Smerch webhook %s", payload["_webhook_id"])
+                success = False
+            # Повторяемый код нужен в том числе для гонки webhook с INSERT счёта.
+            return JSONResponse({"status": "ok" if success else "retry"}, status_code=200 if success else 503)
 
         routes_registered = True
 

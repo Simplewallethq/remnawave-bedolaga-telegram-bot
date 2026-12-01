@@ -128,6 +128,7 @@ def create_unified_app(
         "platega": settings.is_platega_enabled(),
         "onepayment": settings.is_onepayment_enabled(),
         "aurapay": settings.is_aurapay_enabled(),
+        "smerch": settings.is_smerch_enabled(),
     }
 
     if enable_telegram_webhook:

@@ -18,6 +18,7 @@ from app.config import settings
 from app.database.database import AsyncSessionLocal
 from app.database.models import (
     AurapayPayment,
+    SmerchPayment,
     CloudPaymentsPayment,
     CryptoBotPayment,
     HeleketPayment,
@@ -70,6 +71,7 @@ SUPPORTED_MANUAL_CHECK_METHODS: frozenset[PaymentMethod] = frozenset(
         PaymentMethod.CLOUDPAYMENTS,
         PaymentMethod.ONEPAYMENT,
         PaymentMethod.AURAPAY,
+        PaymentMethod.SMERCH,
     }
 )
 
@@ -85,6 +87,7 @@ SUPPORTED_AUTO_CHECK_METHODS: frozenset[PaymentMethod] = frozenset(
         PaymentMethod.CLOUDPAYMENTS,
         PaymentMethod.ONEPAYMENT,
         PaymentMethod.AURAPAY,
+        PaymentMethod.SMERCH,
     }
 )
 
@@ -104,6 +107,8 @@ def method_display_name(method: PaymentMethod) -> str:
         return settings.get_onepayment_display_name()
     if method == PaymentMethod.AURAPAY:
         return settings.get_aurapay_display_name()
+    if method == PaymentMethod.SMERCH:
+        return settings.get_smerch_display_name()
     if method == PaymentMethod.CRYPTOBOT:
         return "CryptoBot"
     if method == PaymentMethod.HELEKET:
@@ -130,6 +135,8 @@ def _method_is_enabled(method: PaymentMethod) -> bool:
         return settings.is_onepayment_enabled()
     if method == PaymentMethod.AURAPAY:
         return settings.is_aurapay_enabled()
+    if method == PaymentMethod.SMERCH:
+        return settings.is_smerch_enabled()
     if method == PaymentMethod.CRYPTOBOT:
         return settings.is_cryptobot_enabled()
     if method == PaymentMethod.HELEKET:
@@ -363,6 +370,12 @@ def _is_aurapay_pending(payment: AurapayPayment) -> bool:
     return (payment.status or "").upper() == AurapayPayment.STATUS_PENDING
 
 
+def _is_smerch_pending(payment: SmerchPayment) -> bool:
+    if payment.is_paid:
+        return False
+    return (payment.status or "").upper() == SmerchPayment.STATUS_PENDING
+
+
 def _is_heleket_pending(payment: HeleketPayment) -> bool:
     if payment.is_paid:
         return False
@@ -528,6 +541,32 @@ async def _fetch_aurapay_payments(db: AsyncSession, cutoff: datetime) -> List[Pe
             continue
         record = _build_record(
             PaymentMethod.AURAPAY,
+            payment,
+            identifier=payment.order_id,
+            amount_kopeks=payment.amount_kopeks,
+            status=payment.status or "",
+            is_paid=bool(payment.is_paid),
+            expires_at=getattr(payment, "expires_at", None),
+        )
+        if record:
+            records.append(record)
+    return records
+
+
+async def _fetch_smerch_payments(db: AsyncSession, cutoff: datetime) -> List[PendingPayment]:
+    stmt = (
+        select(SmerchPayment)
+        .options(selectinload(SmerchPayment.user))
+        .where(SmerchPayment.created_at >= cutoff)
+        .order_by(desc(SmerchPayment.created_at))
+    )
+    result = await db.execute(stmt)
+    records: List[PendingPayment] = []
+    for payment in result.scalars().all():
+        if not _is_smerch_pending(payment):
+            continue
+        record = _build_record(
+            PaymentMethod.SMERCH,
             payment,
             identifier=payment.order_id,
             amount_kopeks=payment.amount_kopeks,
@@ -744,6 +783,7 @@ async def list_recent_pending_payments(
         await _fetch_platega_payments(db, cutoff),
         await _fetch_onepayment_payments(db, cutoff),
         await _fetch_aurapay_payments(db, cutoff),
+        await _fetch_smerch_payments(db, cutoff),
         await _fetch_heleket_payments(db, cutoff),
         await _fetch_cryptobot_payments(db, cutoff),
         await _fetch_cloudpayments_payments(db, cutoff),
@@ -798,6 +838,21 @@ async def get_payment_record(
 
     if method == PaymentMethod.AURAPAY:
         payment = await db.get(AurapayPayment, local_payment_id)
+        if not payment:
+            return None
+        await db.refresh(payment, attribute_names=["user"])
+        return _build_record(
+            method,
+            payment,
+            identifier=payment.order_id,
+            amount_kopeks=payment.amount_kopeks,
+            status=payment.status or "",
+            is_paid=bool(payment.is_paid),
+            expires_at=getattr(payment, "expires_at", None),
+        )
+
+    if method == PaymentMethod.SMERCH:
+        payment = await db.get(SmerchPayment, local_payment_id)
         if not payment:
             return None
         await db.refresh(payment, attribute_names=["user"])
@@ -963,6 +1018,9 @@ async def run_manual_check(
             payment = result.get("payment") if result else None
         elif method == PaymentMethod.AURAPAY:
             result = await payment_service.get_aurapay_payment_status(db, local_payment_id)
+            payment = result.get("payment") if result else None
+        elif method == PaymentMethod.SMERCH:
+            result = await payment_service.get_smerch_payment_status(db, local_payment_id)
             payment = result.get("payment") if result else None
         elif method == PaymentMethod.HELEKET:
             payment = await payment_service.sync_heleket_payment_status(

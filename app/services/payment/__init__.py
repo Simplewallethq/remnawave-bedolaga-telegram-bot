@@ -16,6 +16,7 @@ from .platega import PlategaPaymentMixin
 from .wata import WataPaymentMixin
 from .onepayment import OnePaymentPaymentMixin
 from .aurapay import AurapayPaymentMixin
+from .smerch import SmerchPaymentMixin
 
 __all__ = [
     "PaymentCommonMixin",
@@ -30,4 +31,5 @@ __all__ = [
     "WataPaymentMixin",
     "OnePaymentPaymentMixin",
     "AurapayPaymentMixin",
+    "SmerchPaymentMixin",
 ]

@@ -1169,6 +1169,8 @@ def register_balance_handlers(dp: Dispatcher):
         F.data.startswith("check_onepayment_"),
     )
 
+    from .smerch import check_smerch_payment_status
+    dp.callback_query.register(check_smerch_payment_status, F.data.startswith("check_smerch_"))
     from .aurapay import check_aurapay_payment_status
 
     dp.callback_query.register(

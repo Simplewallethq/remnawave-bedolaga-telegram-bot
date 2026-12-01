@@ -109,6 +109,7 @@ class PaymentMethod(Enum):
     CLOUDPAYMENTS = "cloudpayments"
     ONEPAYMENT = "onepayment"
     AURAPAY = "aurapay"
+    SMERCH = "smerch"
     MANUAL = "manual"
     APPLE_IAP = "apple_iap"
 
@@ -721,6 +722,57 @@ class AurapayPayment(Base):
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return "<AurapayPayment(id={0}, order_id={1}, amount={2}₽, status={3})>".format(
+            self.id, self.order_id, self.amount_rubles, self.status
+        )
+
+
+class SmerchPayment(Base):
+    __tablename__ = "smerch_payments"
+    __table_args__ = (
+        Index("ix_smerch_payments_unpaid_created", "is_paid", "created_at"),
+    )
+
+    STATUS_PENDING = "PENDING"
+    STATUS_PAID = "PAID"
+    STATUS_EXPIRED = "EXPIRED"
+    STATUS_REFUNDED = "REFUNDED"
+    STATUS_FAILED = "FAILED"
+    STATUS_CHARGEBACK = "CHARGEBACK"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+
+    # Наш order_id (уникален в рамках кассы) и id инвойса на стороне Smerch
+    order_id = Column(String(255), unique=True, nullable=False, index=True)
+    invoice_id = Column(String(64), unique=True, nullable=True, index=True)
+
+    amount_kopeks = Column(Integer, nullable=False)
+    currency = Column(String(10), nullable=False, default="RUB")
+    description = Column(Text, nullable=True)
+
+    status = Column(String(20), nullable=False, default="PENDING")
+    is_paid = Column(Boolean, default=False, nullable=False, server_default="false")
+    paid_at = Column(DateTime, nullable=True)
+
+    url = Column(Text, nullable=True)
+    metadata_json = Column(JSON, nullable=True)
+    callback_payload = Column(JSON, nullable=True)
+    expires_at = Column(DateTime, nullable=True)
+
+    transaction_id = Column(Integer, ForeignKey("transactions.id"), nullable=True)
+
+    created_at = Column(DateTime, default=func.now())
+    updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
+
+    user = relationship("User", backref="smerch_payments")
+    transaction = relationship("Transaction", backref="smerch_payment")
+
+    @property
+    def amount_rubles(self) -> float:
+        return self.amount_kopeks / 100
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return "<SmerchPayment(id={0}, order_id={1}, amount={2}₽, status={3})>".format(
             self.id, self.order_id, self.amount_rubles, self.status
         )
 

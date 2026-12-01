@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import (
     AurapayPayment,
+    SmerchPayment,
     OnePaymentPayment,
     PaymentRoutingLog,
     PlategaPayment,
@@ -32,6 +33,7 @@ _PROVIDER_MODELS = {
     "yookassa": (YooKassaPayment, "is_paid", "captured_at"),
     "onepayment": (OnePaymentPayment, "is_paid", "paid_at"),
     "aurapay": (AurapayPayment, "is_paid", "paid_at"),
+    "smerch": (SmerchPayment, "is_paid", "paid_at"),
 }
 
 
