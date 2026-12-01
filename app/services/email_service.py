@@ -42,6 +42,9 @@ async def send_otp_email(to_email: str, code: str) -> None:
             "name": settings.SENDGRID_FROM_NAME,
         },
         "subject": "Код подтверждения LetoVPN",
+        # Код — служебное письмо: отписка от рассылок (глобальная в SendGrid)
+        # не должна лишать юзера входа.
+        "mail_settings": {"bypass_unsubscribe_management": {"enable": True}},
         "content": [
             {
                 "type": "text/html",
