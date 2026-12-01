@@ -144,3 +144,16 @@ async def test_app_plan_items_show_scheme_prices():
 async def test_app_plan_items_for_new_cohort_unchanged():
     items = await plans_route._build_plan_items([_plan()], "new")
     assert [(p.period_days, p.price_kopeks) for p in items[0].prices] == sorted(NEW_SOLO.items())
+
+
+def test_cabinet_sells_two_years_at_scheme_price():
+    from app.services.cabinet_service import _plan_periods
+
+    periods = _plan_periods(_plan(), f"scheme:{SCHEME_ID}")
+    assert [(p["months"], p["priceRub"]) for p in periods] == [(1, 290), (3, 570), (12, 860), (24, 960)]
+
+
+def test_cabinet_purchase_accepts_24_months():
+    from app.webapi.schemas.cabinet import PurchaseRequest
+
+    assert PurchaseRequest(plan_id="solo", months=24).months == 24

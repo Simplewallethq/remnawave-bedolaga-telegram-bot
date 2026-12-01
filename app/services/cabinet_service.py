@@ -200,8 +200,8 @@ def build_support_context(user: User) -> Dict[str, Any]:
 # ── Тарифы ───────────────────────────────────────────────────────────────
 
 # Периоды, которые кабинет умеет купить: POST /subscription/purchase берёт
-# months от 1 до 12 и считает период как months * 30 дней.
-CABINET_PERIOD_DAYS = (30, 90, 360)
+# months от 1 до 24 и считает период как months * 30 дней.
+CABINET_PERIOD_DAYS = (30, 90, 360, 720)
 
 
 def _plan_periods(plan, cohort: str) -> List[Dict[str, Any]]:
