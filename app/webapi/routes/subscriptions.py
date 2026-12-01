@@ -44,6 +44,16 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+def _reported_used_trial_failed(subscription: Subscription) -> bool:
+    """used_trial_failed помечает заглушку отказа в триале. Оплаченная заглушка — обычная
+    платная подписка, а teleVpn по этому флагу показывает «пробный истёк» поверх живого
+    тарифа, поэтому для действующей платной подписки флаг не отдаём."""
+    if not getattr(subscription, "used_trial_failed", False):
+        return False
+    paid_and_live = not subscription.is_trial and subscription.actual_status == "active"
+    return not paid_and_live
+
+
 def _serialize_subscription(subscription: Subscription) -> SubscriptionResponse:
     return SubscriptionResponse(
         id=subscription.id,
@@ -51,7 +61,7 @@ def _serialize_subscription(subscription: Subscription) -> SubscriptionResponse:
         status=subscription.status,
         actual_status=subscription.actual_status,
         is_trial=subscription.is_trial,
-        used_trial_failed=getattr(subscription, "used_trial_failed", False),
+        used_trial_failed=_reported_used_trial_failed(subscription),
         start_date=subscription.start_date,
         end_date=subscription.end_date,
         traffic_limit_gb=subscription.traffic_limit_gb,

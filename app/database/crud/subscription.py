@@ -486,6 +486,11 @@ async def extend_subscription(
             subscription.connected_squads,
         )
 
+    # Оплаченная заглушка больше не заглушка: иначе teleVpn по флагу покажет «пробный истёк».
+    if days > 0 and not subscription.is_trial and getattr(subscription, "used_trial_failed", False):
+        subscription.used_trial_failed = False
+        logger.info("🧩 Подписка %s оплачена — снят used_trial_failed", subscription.id)
+
     subscription.updated_at = current_time
 
     await db.commit()
