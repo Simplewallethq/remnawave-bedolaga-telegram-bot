@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.services.payment.common import _record_router_payment
+from app.services.payment.return_url import invoice_bot_id, invoice_bot_return_url
 from app.database.models import PaymentMethod, TransactionType
 from app.services.subscription_auto_purchase_service import (
     auto_purchase_saved_cart_after_topup,
@@ -21,7 +22,7 @@ from app.services.tariff_partial_payment_service import (
     build_invoice_checkout_snapshot,
     extract_checkout_snapshot,
 )
-from app.branding.context import brand_scope, current_bot_id
+from app.branding.context import brand_scope
 from app.services.wata_service import (
     WataAPIError,
     WataService,
@@ -45,13 +46,7 @@ def payment_terminal(payment: Any) -> Optional[str]:
     )
 
 
-def _invoice_bot_id(metadata: Optional[Dict[str, Any]]) -> Optional[int]:
-    """Бот, выставляющий счёт: из роутера, иначе отвечающий бот апдейта."""
-    router_meta = (metadata or {}).get("payment_router") or {}
-    bot_id = router_meta.get("bot_id")
-    if bot_id is None:
-        bot_id = current_bot_id()
-    return bot_id
+_invoice_bot_id = invoice_bot_id
 
 
 def _extract_transaction_id(payment: Any, remote_link: Optional[Dict[str, Any]] = None) -> Optional[str]:
@@ -139,7 +134,8 @@ class WataPaymentMixin:
         language: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
-        terminal = normalize_terminal(get_wata_terminal(_invoice_bot_id(metadata)))
+        bot_id = _invoice_bot_id(metadata)
+        terminal = normalize_terminal(get_wata_terminal(bot_id))
         service = self._wata_service_for(terminal)
         if not service:
             # Свой терминал витрины без ключей — не в основной: деньги ушли бы не туда.
@@ -166,6 +162,8 @@ class WataPaymentMixin:
         payment_module = import_module("app.services.payment_service")
 
         order_id = f"wata_{user_id}_{uuid.uuid4().hex[:12]}"
+        # Без бота витрины — ссылки терминала или из настроек (основной бот).
+        bot_return_url = await invoice_bot_return_url(bot_id)
 
         try:
             response = await service.create_payment_link(
@@ -173,6 +171,8 @@ class WataPaymentMixin:
                 currency="RUB",
                 description=description,
                 order_id=order_id,
+                success_url=bot_return_url,
+                fail_url=bot_return_url,
             )
         except WataAPIError as error:
             logger.error("Ошибка создания WATA платежа: %s", error)

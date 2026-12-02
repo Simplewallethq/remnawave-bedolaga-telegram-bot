@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.services.payment.common import _record_router_payment
+from app.services.payment.return_url import invoice_bot_id, invoice_bot_return_url
 from app.services.payment.onepayment_card_alt import (
     CARD_ALT_METADATA_KEY,
     CARD_ALT_PAID_AT_KEY,
@@ -299,6 +300,9 @@ class PlategaPaymentMixin:
 
         correlation_id = uuid.uuid4().hex
         payload_token = f"platega:{correlation_id}"
+        bot_return_url = await invoice_bot_return_url(invoice_bot_id(metadata))
+        return_url = bot_return_url or settings.get_platega_return_url()
+        failed_url = bot_return_url or settings.get_platega_failed_url()
 
         amount_value = amount_kopeks / 100
 
@@ -308,8 +312,8 @@ class PlategaPaymentMixin:
                 amount=amount_value,
                 currency=settings.PLATEGA_CURRENCY,
                 description=description,
-                return_url=settings.get_platega_return_url(),
-                failed_url=settings.get_platega_failed_url(),
+                return_url=return_url,
+                failed_url=failed_url,
                 payload=payload_token,
                 user_email=await self._resolve_platega_user_email(db, user_id),
             )
@@ -349,8 +353,8 @@ class PlategaPaymentMixin:
             correlation_id=correlation_id,
             platega_transaction_id=transaction_id,
             redirect_url=redirect_url,
-            return_url=settings.get_platega_return_url(),
-            failed_url=settings.get_platega_failed_url(),
+            return_url=return_url,
+            failed_url=failed_url,
             payload=payload_token,
             metadata=metadata,
             expires_at=expires_at,
@@ -410,6 +414,9 @@ class PlategaPaymentMixin:
 
         correlation_id = uuid.uuid4().hex
         payload_token = f"platega:{correlation_id}"
+        bot_return_url = await invoice_bot_return_url(invoice_bot_id(metadata))
+        return_url = bot_return_url or settings.get_platega_return_url()
+        failed_url = bot_return_url or settings.get_platega_failed_url()
 
         amount_value = amount_kopeks / 100
 
@@ -418,8 +425,8 @@ class PlategaPaymentMixin:
                 amount=amount_value,
                 currency=settings.PLATEGA_CURRENCY,
                 description=description,
-                return_url=settings.get_platega_return_url(),
-                failed_url=settings.get_platega_failed_url(),
+                return_url=return_url,
+                failed_url=failed_url,
                 payload=payload_token,
                 user_email=await self._resolve_platega_user_email(db, user_id),
             )
@@ -459,8 +466,8 @@ class PlategaPaymentMixin:
             correlation_id=correlation_id,
             platega_transaction_id=transaction_id,
             redirect_url=redirect_url,
-            return_url=settings.get_platega_return_url(),
-            failed_url=settings.get_platega_failed_url(),
+            return_url=return_url,
+            failed_url=failed_url,
             payload=payload_token,
             metadata=metadata,
             expires_at=expires_at,
