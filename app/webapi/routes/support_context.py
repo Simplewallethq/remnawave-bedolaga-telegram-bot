@@ -102,6 +102,8 @@ async def get_support_context_by_account_id(
 # ── Восстановление доступа по примерному паролю ──────────────────────────
 
 class PasswordLookup(BaseModel):
+    # Почта или логин leto<номер> — то, что клиент называет поддержке.
+    login: Optional[str] = Field(default=None, max_length=255)
     email: Optional[str] = Field(default=None, max_length=255)
     account_id: Optional[str] = Field(default=None, alias="accountId", max_length=64)
 
@@ -116,6 +118,8 @@ async def _find_user(db: AsyncSession, lookup: PasswordLookup):
     user = None
     if lookup.account_id:
         user = await get_user_by_support_account_id(db, lookup.account_id.strip())
+    elif lookup.login:
+        user = await cabinet_password_service.find_user_by_login(db, lookup.login)
     elif lookup.email:
         user = await get_user_by_email(db, lookup.email.strip().lower())
     if not user:
@@ -146,4 +150,8 @@ async def reset_password(
         temporary = await cabinet_password_service.set_temporary_password(db, user)
     except cabinet_password_service.PasswordError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error.code)
-    return {"email": user.email, "temporaryPassword": temporary}
+    return {
+        "login": cabinet_password_service.login_for(user),
+        "email": user.email,
+        "temporaryPassword": temporary,
+    }

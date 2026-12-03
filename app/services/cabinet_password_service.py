@@ -21,7 +21,7 @@ import secrets
 import unicodedata
 from datetime import datetime
 from difflib import SequenceMatcher
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,6 +36,9 @@ MIN_PASSWORD_LENGTH = 8
 MAX_PASSWORD_LENGTH = 72  # предел bcrypt
 # С какого сходства поддержка считает пароль «названным примерно».
 SIMILARITY_THRESHOLD = 75
+# Логин для резервного входа тем, у кого нет почты (Яндекс-аккаунт по телефону):
+# постоянный номер аккаунта, в отличие от ID подписки он не меняется.
+LOGIN_PREFIX = "leto"
 
 
 class PasswordError(Exception):
@@ -70,11 +73,31 @@ def validate_new_password(password: str) -> str:
     return password
 
 
+def login_for(user: User) -> str:
+    """Логин резервного входа: почта, а если её нет — leto<номер аккаунта>."""
+    return user.email or f"{LOGIN_PREFIX}{user.id}"
+
+
+def parse_login_id(login: str) -> Optional[int]:
+    """leto561093 / leto-561093 / 561093 → 561093; почта и прочее → None."""
+    value = (login or "").strip().lower()
+    if value.startswith(LOGIN_PREFIX):
+        value = value[len(LOGIN_PREFIX):].lstrip("-_ ")
+    return int(value) if value.isdigit() and len(value) <= 12 else None
+
+
+async def find_user_by_login(db: AsyncSession, login: str) -> Optional[User]:
+    from app.database.crud.user import get_user_by_email, get_user_by_id
+
+    login = (login or "").strip()
+    if "@" in login:
+        return await get_user_by_email(db, login.lower())
+    user_id = parse_login_id(login)
+    return await get_user_by_id(db, user_id) if user_id is not None else None
+
+
 async def set_password(db: AsyncSession, user: User, password: str) -> None:
     password = validate_new_password(password)
-    if not user.email:
-        # Без почты резервный вход «почта + пароль» невозможен.
-        raise PasswordError("email_required")
     user.password_hash = hash_password(password)
     user.password_escrow = _fernet().encrypt(password.encode("utf-8")).decode()
     user.password_set_at = datetime.utcnow()

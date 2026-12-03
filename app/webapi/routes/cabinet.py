@@ -303,9 +303,13 @@ async def login(
     if not settings.CABINET_PASSWORD_LOGIN_ENABLED:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail="password_login_disabled")
     await _ensure_captcha(payload.captcha_token, request)
-    user = await cabinet_auth_service.authenticate_email(
-        db, payload.email.strip().lower(), payload.password
-    )
+    from app.services.cabinet_password_service import find_user_by_login
+    from app.utils.passwords import verify_password
+
+    # В поле email — почта или логин leto<номер> (у аккаунтов без почты).
+    user = await find_user_by_login(db, payload.email)
+    if user and not (user.password_hash and verify_password(payload.password, user.password_hash)):
+        user = None
     if not user:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
     if user.status == UserStatus.BLOCKED.value:

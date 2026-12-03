@@ -42,10 +42,23 @@ async def test_set_password_stores_hash_and_escrow():
     assert verify_password("Leto-summer-2026", user.password_hash)
 
 
-async def test_set_password_requires_email():
-    with pytest.raises(passwords.PasswordError) as error:
-        await passwords.set_password(_FakeDb(), _user(email=None), "Leto-summer-2026")
-    assert error.value.code == "email_required"
+async def test_set_password_without_email_uses_account_login():
+    user = _user(email=None)
+    await passwords.set_password(_FakeDb(), user, "Leto-summer-2026")
+    assert user.password_set_at is not None
+    assert passwords.login_for(user) == "leto1"
+
+
+@pytest.mark.parametrize("login, expected", [
+    ("leto561093", 561093),
+    ("LETO-561093", 561093),
+    (" 561093 ", 561093),
+    ("user@yandex.ru", None),
+    ("leto", None),
+    ("letoabc", None),
+])
+def test_parse_login_id(login, expected):
+    assert passwords.parse_login_id(login) == expected
 
 
 async def test_check_guess_reports_similarity_without_password():

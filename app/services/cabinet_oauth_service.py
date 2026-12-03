@@ -391,13 +391,16 @@ async def linked_providers(db: AsyncSession, user_id: int) -> List[str]:
 async def with_auth_flags(db: AsyncSession, user: User, profile: Dict[str, Any]) -> Dict[str, Any]:
     """Дополняет профиль: чем входил и нужно ли попросить резервный пароль.
 
-    Просим тех, кто входит через внешний аккаунт и у кого есть почта: резервный
-    вход — «почта + пароль», без почты он невозможен.
+    Просим всех, кто входит через внешний аккаунт. Логин резервного входа —
+    почта, а у кого её нет (Яндекс-аккаунт по телефону) — leto<номер аккаунта>.
     """
+    from app.services.cabinet_password_service import login_for
+
     providers = await linked_providers(db, user.id)
     has_password = bool(user.password_set_at)
     return {
         **profile,
+        "login": login_for(user),
         "linkedProviders": providers,
-        "needsPassword": bool(providers) and bool(user.email) and not has_password,
+        "needsPassword": bool(providers) and not has_password,
     }
