@@ -452,8 +452,8 @@ async def create_user(
 
 async def create_web_user(
     db: AsyncSession,
-    email: str,
-    password_hash: str,
+    email: Optional[str],
+    password_hash: Optional[str],
     language: str = "ru",
     referred_by_id: int = None,
     referral_code: str = None,
@@ -470,7 +470,8 @@ async def create_web_user(
     if not referral_code:
         referral_code = await create_unique_referral_code(db)
 
-    normalized_email = email.strip().lower()
+    # Без email: вход через внешний аккаунт (VK ID без почты, MAX).
+    normalized_email = email.strip().lower() if email else None
 
     default_group = await _get_or_create_default_promo_group(db)
     promo_group_id = default_group.id
@@ -499,7 +500,7 @@ async def create_web_user(
 
     user.promo_group = default_group
     logger.info(
-        f"✅ Создан пользователь {normalized_email} (источник: {auth_source}) "
+        f"✅ Создан пользователь {normalized_email or user.id} (источник: {auth_source}) "
         f"с реферальным кодом {referral_code}"
         + (f", метки: {signup_attribution}" if signup_attribution else "")
     )

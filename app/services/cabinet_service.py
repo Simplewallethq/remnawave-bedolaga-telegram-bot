@@ -91,6 +91,10 @@ def build_user_profile(user: User) -> Dict[str, Any]:
         "tgUsername": user.username or None,
         "tgId": user.telegram_id,
         "firstName": user.first_name or None,
+        # Резервный пароль задан (см. cabinet_password_service).
+        "hasPassword": bool(getattr(user, "password_set_at", None)),
+        # Устройство реально подключалось к VPN (трафик / firstConnectedAt в RemnaWave).
+        "vpnConnected": bool(getattr(user, "has_connected_to_vpn", False)),
     }
 
 

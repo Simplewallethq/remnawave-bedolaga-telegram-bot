@@ -15,6 +15,7 @@ from .routes import (
     backups,
     ad_attribution,
     cabinet,
+    cabinet_oauth,
     campaigns,
     config,
     devices,
@@ -280,6 +281,7 @@ def create_web_api_app() -> FastAPI:
     app.include_router(plans.router, prefix="/api/plans", tags=["plans"])
     app.include_router(auth_otp.router, prefix="/api/auth", tags=["auth-otp"])
     app.include_router(cabinet.router, prefix="/cabinet", tags=["cabinet"])
+    app.include_router(cabinet_oauth.router, prefix="/cabinet", tags=["cabinet-auth"])
     app.include_router(
         support_context.router,
         prefix="/cabinet/internal/support",
@@ -290,5 +292,16 @@ def create_web_api_app() -> FastAPI:
         prefix="/cabinet/internal/support",
         tags=["support-internal"],
     )
+
+    # Бот MAX для входа в кабинет: подписка вебхука или long polling.
+    from app.services.max_bot_service import max_bot_runner
+
+    @app.on_event("startup")
+    async def _start_max_bot() -> None:
+        await max_bot_runner.start()
+
+    @app.on_event("shutdown")
+    async def _stop_max_bot() -> None:
+        await max_bot_runner.stop()
 
     return app

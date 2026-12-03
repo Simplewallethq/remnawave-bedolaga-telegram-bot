@@ -8592,6 +8592,109 @@ async def create_withdrawal_requests_table() -> bool:
         return False
 
 
+async def create_user_oauth_identities_table() -> bool:
+    """Создаёт таблицу привязок внешних аккаунтов (Яндекс, VK ID, MAX)."""
+    table_exists = await check_table_exists('user_oauth_identities')
+    if table_exists:
+        logger.info("Таблица user_oauth_identities уже существует")
+        return True
+
+    try:
+        async with engine.begin() as conn:
+            db_type = await get_database_type()
+
+            if db_type == 'sqlite':
+                create_sql = """
+                CREATE TABLE user_oauth_identities (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    provider VARCHAR(20) NOT NULL,
+                    provider_user_id VARCHAR(64) NOT NULL,
+                    email VARCHAR(255) NULL,
+                    display_name VARCHAR(255) NULL,
+                    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    last_login_at DATETIME NULL,
+                    CONSTRAINT uq_user_oauth_identities_provider_uid UNIQUE (provider, provider_user_id),
+                    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+                );
+                CREATE INDEX ix_user_oauth_identities_user_id ON user_oauth_identities(user_id);
+                """
+            elif db_type == 'postgresql':
+                create_sql = """
+                CREATE TABLE IF NOT EXISTS user_oauth_identities (
+                    id SERIAL PRIMARY KEY,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    provider VARCHAR(20) NOT NULL,
+                    provider_user_id VARCHAR(64) NOT NULL,
+                    email VARCHAR(255) NULL,
+                    display_name VARCHAR(255) NULL,
+                    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+                    last_login_at TIMESTAMP NULL,
+                    CONSTRAINT uq_user_oauth_identities_provider_uid UNIQUE (provider, provider_user_id)
+                );
+                CREATE INDEX IF NOT EXISTS ix_user_oauth_identities_user_id ON user_oauth_identities(user_id);
+                """
+            elif db_type == 'mysql':
+                create_sql = """
+                CREATE TABLE IF NOT EXISTS user_oauth_identities (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    user_id INT NOT NULL,
+                    provider VARCHAR(20) NOT NULL,
+                    provider_user_id VARCHAR(64) NOT NULL,
+                    email VARCHAR(255) NULL,
+                    display_name VARCHAR(255) NULL,
+                    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    last_login_at DATETIME NULL,
+                    CONSTRAINT uq_user_oauth_identities_provider_uid UNIQUE (provider, provider_user_id),
+                    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+                    INDEX ix_user_oauth_identities_user_id (user_id)
+                );
+                """
+            else:
+                raise ValueError(f"Unsupported database type: {db_type}")
+
+            for statement in [s.strip() for s in create_sql.split(';') if s.strip()]:
+                await conn.execute(text(statement))
+
+        logger.info("✅ Таблица user_oauth_identities успешно создана")
+        return True
+
+    except Exception as e:
+        logger.error(f"Ошибка создания таблицы user_oauth_identities: {e}")
+        return False
+
+
+async def add_user_password_backup_columns() -> bool:
+    """Колонки резервного пароля кабинета: password_set_at и password_escrow."""
+    columns = {
+        'password_set_at': {
+            'sqlite': 'DATETIME NULL',
+            'postgresql': 'TIMESTAMP NULL',
+            'mysql': 'DATETIME NULL',
+        },
+        'password_escrow': {
+            'sqlite': 'TEXT NULL',
+            'postgresql': 'TEXT NULL',
+            'mysql': 'TEXT NULL',
+        },
+    }
+    try:
+        db_type = await get_database_type()
+        for column, types in columns.items():
+            if await check_column_exists('users', column):
+                continue
+            column_type = types.get(db_type)
+            if not column_type:
+                raise ValueError(f"Unsupported database type: {db_type}")
+            async with engine.begin() as conn:
+                await conn.execute(text(f"ALTER TABLE users ADD COLUMN {column} {column_type}"))
+            logger.info(f"✅ Добавлена колонка {column} в users")
+        return True
+    except Exception as error:
+        logger.error(f"❌ Ошибка добавления колонок резервного пароля в users: {error}")
+        return False
+
+
 async def run_universal_migration():
     logger.info("=== НАЧАЛО УНИВЕРСАЛЬНОЙ МИГРАЦИИ ===")
     
@@ -9422,6 +9525,19 @@ async def run_universal_migration():
             logger.info("✅ Таблица withdrawal_requests готова")
         else:
             logger.warning("⚠️ Проблемы с таблицей withdrawal_requests")
+
+        logger.info("=== СОЗДАНИЕ ТАБЛИЦЫ USER_OAUTH_IDENTITIES ===")
+        oauth_identities_ready = await create_user_oauth_identities_table()
+        if oauth_identities_ready:
+            logger.info("✅ Таблица user_oauth_identities готова")
+        else:
+            logger.warning("⚠️ Проблемы с таблицей user_oauth_identities")
+
+        logger.info("=== КОЛОНКИ РЕЗЕРВНОГО ПАРОЛЯ В USERS ===")
+        if await add_user_password_backup_columns():
+            logger.info("✅ Колонки password_set_at/password_escrow готовы")
+        else:
+            logger.warning("⚠️ Проблемы с колонками резервного пароля в users")
 
         async with engine.begin() as conn:
             total_subs = await conn.execute(text("SELECT COUNT(*) FROM subscriptions"))

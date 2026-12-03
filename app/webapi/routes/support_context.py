@@ -10,15 +10,17 @@ from __future__ import annotations
 from typing import Any, Dict, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Security, status
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.crud.user import (
+    get_user_by_email,
     get_user_by_id,
     get_user_by_support_account_id,
 )
 from app.database.models import User
-from app.services import cabinet_service
+from app.services import cabinet_password_service, cabinet_service
 from app.utils.bot_registry import account_scope_for_bot, get_brand_for_bot, is_copycat_bot
 
 from ..dependencies import get_db_session, require_api_token
@@ -95,3 +97,53 @@ async def get_support_context_by_account_id(
             detail="User not found",
         )
     return support_context_with_account(user)
+
+
+# ── Восстановление доступа по примерному паролю ──────────────────────────
+
+class PasswordLookup(BaseModel):
+    email: Optional[str] = Field(default=None, max_length=255)
+    account_id: Optional[str] = Field(default=None, alias="accountId", max_length=64)
+
+    model_config = {"populate_by_name": True}
+
+
+class PasswordCheckRequest(PasswordLookup):
+    guess: str = Field(..., min_length=1, max_length=128)
+
+
+async def _find_user(db: AsyncSession, lookup: PasswordLookup):
+    user = None
+    if lookup.account_id:
+        user = await get_user_by_support_account_id(db, lookup.account_id.strip())
+    elif lookup.email:
+        user = await get_user_by_email(db, lookup.email.strip().lower())
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return user
+
+
+@router.post("/password-check")
+async def check_password_guess(
+    payload: PasswordCheckRequest,
+    _: Any = Security(require_api_token),
+    db: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Сверяет названный клиентом пароль с заданным: сходство 0–100, без самого пароля."""
+    user = await _find_user(db, payload)
+    return cabinet_password_service.check_guess(user, payload.guess)
+
+
+@router.post("/password-reset")
+async def reset_password(
+    payload: PasswordLookup,
+    _: Any = Security(require_api_token),
+    db: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Временный пароль после проверки личности; клиент меняет его в кабинете."""
+    user = await _find_user(db, payload)
+    try:
+        temporary = await cabinet_password_service.set_temporary_password(db, user)
+    except cabinet_password_service.PasswordError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error.code)
+    return {"email": user.email, "temporaryPassword": temporary}

@@ -829,6 +829,53 @@ class Settings(BaseSettings):
     CABINET_OTP_RESEND_SECONDS: int = 60  # минимальный интервал между отправками кода
     CABINET_OTP_MAX_ATTEMPTS: int = 5
 
+    # Вход в кабинет через внешние аккаунты (регистрация + вход одной кнопкой).
+    # Redirect URI у провайдера: {CABINET_OAUTH_REDIRECT_BASE}/app/auth/oauth/<provider>,
+    # где provider = yandex | vk. Пусто — берётся CABINET_BASE_URL.
+    CABINET_OAUTH_REDIRECT_BASE: str = ""
+    # Дополнительные разрешённые базы redirect URI через запятую (например,
+    # http://localhost:5173 для локальной отладки).
+    CABINET_OAUTH_EXTRA_REDIRECT_BASES: str = ""
+    CABINET_OAUTH_HTTP_TIMEOUT_SECONDS: int = 15
+
+    # Резервный вход «почта + пароль». Пароль кабинет просит задать после входа
+    # через Яндекс/VK/MAX, но сам вход по паролю включаем, только если провайдер
+    # нас заблокирует. false — кнопки на сайте нет, /cabinet/auth/login отвечает 403.
+    CABINET_PASSWORD_LOGIN_ENABLED: bool = False
+    # Ключ шифрования копии пароля для сверки поддержкой (Fernet-ключ или любая
+    # длинная строка). Пусто — выводится из CABINET_JWT_SECRET. Смена ключа делает
+    # старые копии нечитаемыми (сверка вернёт available=false), вход не ломается.
+    CABINET_PASSWORD_ESCROW_KEY: str = ""
+
+    # Яндекс ID: https://oauth.yandex.ru/client/new (платформа «Веб-сервисы»,
+    # доступы login:info и login:email).
+    YANDEX_OAUTH_ENABLED: bool = False
+    YANDEX_OAUTH_CLIENT_ID: str = ""
+    YANDEX_OAUTH_CLIENT_SECRET: str = ""
+    YANDEX_OAUTH_AUTHORIZE_URL: str = "https://oauth.yandex.ru/authorize"
+    YANDEX_OAUTH_TOKEN_URL: str = "https://oauth.yandex.ru/token"
+    YANDEX_OAUTH_USERINFO_URL: str = "https://login.yandex.ru/info"
+
+    # VK ID: https://id.vk.com/about/business/go (приложение типа «Веб»).
+    VK_ID_ENABLED: bool = False
+    VK_ID_CLIENT_ID: str = ""
+    VK_ID_SCOPE: str = "vkid.personal_info email"
+    VK_ID_AUTHORIZE_URL: str = "https://id.vk.com/authorize"
+    VK_ID_TOKEN_URL: str = "https://id.vk.com/oauth2/auth"
+    VK_ID_USERINFO_URL: str = "https://id.vk.com/oauth2/user_info"
+
+    # MAX: у мессенджера нет OAuth, вход идёт через бота по deep link
+    # https://max.ru/<MAX_BOT_USERNAME>?start=cabinet — бот присылает ссылку входа.
+    # Апдейты бот получает webhook'ом (MAX_WEBHOOK_URL) или long polling'ом.
+    MAX_AUTH_ENABLED: bool = False
+    MAX_BOT_TOKEN: str = ""
+    MAX_BOT_USERNAME: str = ""
+    MAX_API_URL: str = "https://platform-api2.max.ru"
+    # Публичный URL вебхука: https://<cabinetapi>/cabinet/auth/max/webhook.
+    # Пусто — бот работает long polling'ом (удобно локально).
+    MAX_WEBHOOK_URL: str = ""
+    MAX_WEBHOOK_SECRET: str = ""
+
     # Аккаунт для проверяющих в App Store и Google Play. Вход у нас без пароля,
     # код приходит письмом — проверяющий такой почты не читает. Для одного этого
     # адреса код постоянный и письмо не отправляется; его указывают в форме подачи.
@@ -2680,6 +2727,34 @@ class Settings(BaseSettings):
             return secret
         # Фолбэк: выводим стабильный секрет из BOT_TOKEN
         return f"cabinet:{self.BOT_TOKEN}"
+
+    def get_cabinet_oauth_redirect_bases(self) -> list[str]:
+        """Разрешённые базы redirect URI для OAuth-входа; первая — основная."""
+        primary = (self.CABINET_OAUTH_REDIRECT_BASE or self.CABINET_BASE_URL or "").strip()
+        extra = (self.CABINET_OAUTH_EXTRA_REDIRECT_BASES or "").split(",")
+        bases: list[str] = []
+        for raw in [primary, *extra]:
+            base = raw.strip().rstrip("/")
+            if base and base not in bases:
+                bases.append(base)
+        return bases
+
+    def is_yandex_oauth_configured(self) -> bool:
+        return bool(
+            self.YANDEX_OAUTH_ENABLED
+            and self.YANDEX_OAUTH_CLIENT_ID.strip()
+            and self.YANDEX_OAUTH_CLIENT_SECRET.strip()
+        )
+
+    def is_vk_id_configured(self) -> bool:
+        return bool(self.VK_ID_ENABLED and self.VK_ID_CLIENT_ID.strip())
+
+    def is_max_auth_configured(self) -> bool:
+        return bool(
+            self.MAX_AUTH_ENABLED
+            and self.MAX_BOT_TOKEN.strip()
+            and self.MAX_BOT_USERNAME.strip()
+        )
 
     def get_web_api_allowed_origins(self) -> list[str]:
         raw = (self.WEB_API_ALLOWED_ORIGINS or "").split(",")

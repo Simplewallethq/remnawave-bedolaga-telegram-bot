@@ -299,6 +299,9 @@ async def login(
     db: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
     _ensure_enabled()
+    # Резервный вход: включаем, только если внешний вход (Яндекс/VK) недоступен.
+    if not settings.CABINET_PASSWORD_LOGIN_ENABLED:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="password_login_disabled")
     await _ensure_captcha(payload.captcha_token, request)
     user = await cabinet_auth_service.authenticate_email(
         db, payload.email.strip().lower(), payload.password
@@ -471,8 +474,11 @@ async def auth_otp_verify(
 @router.get("/me")
 async def get_me(
     user: User = Depends(get_current_cabinet_user),
+    db: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
-    return cabinet_service.build_user_profile(user)
+    from app.services.cabinet_oauth_service import with_auth_flags
+
+    return await with_auth_flags(db, user, cabinet_service.build_user_profile(user))
 
 
 @router.get("/subscription")

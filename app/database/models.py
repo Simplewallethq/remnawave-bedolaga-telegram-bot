@@ -986,6 +986,12 @@ class User(Base):
     email = Column(String(255), unique=True, index=True, nullable=True)
     password_hash = Column(String(255), nullable=True)
     email_verified = Column(Boolean, default=False, nullable=False)
+    # Пароль задал сам пользователь (резервный вход «почта + пароль», если
+    # внешний вход недоступен). NULL — пароля нет или в password_hash заглушка.
+    password_set_at = Column(DateTime, nullable=True)
+    # Зашифрованная копия пароля для поддержки: сверка «примерно похожего»
+    # пароля при восстановлении. Наружу отдаётся только процент сходства.
+    password_escrow = Column(Text, nullable=True)
     auth_source = Column(String(20), default="telegram", nullable=False)
     status = Column(String(20), default=UserStatus.ACTIVE.value)
     language = Column(String(5), default="ru")
@@ -1382,6 +1388,28 @@ class DeviceBindingCode(Base):
     used_device_id = Column(String(255), nullable=True)
 
     subscription = relationship("Subscription", back_populates="binding_codes")
+
+
+class UserOAuthIdentity(Base):
+    """Привязка внешнего аккаунта (Яндекс, VK ID, MAX) к пользователю кабинета.
+
+    Один внешний аккаунт — ровно один пользователь (provider + provider_user_id
+    уникальны); у пользователя может быть по аккаунту каждого провайдера.
+    """
+
+    __tablename__ = "user_oauth_identities"
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_user_id", name="uq_user_oauth_identities_provider_uid"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String(20), nullable=False)
+    provider_user_id = Column(String(64), nullable=False)
+    email = Column(String(255), nullable=True)
+    display_name = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=func.now(), nullable=False)
+    last_login_at = Column(DateTime, default=func.now(), nullable=True)
 
 
 class ShareToken(Base):
