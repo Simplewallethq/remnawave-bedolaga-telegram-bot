@@ -404,3 +404,56 @@ async def test_paid_invoice_period_wins_over_newer_cart(monkeypatch):
     snapshot["period_days"] = 360
     assert await auto.auto_purchase_saved_cart_after_topup(None, user, checkout_snapshot=snapshot) is True
     assert seen["period_days"] == 360 and seen["offer_type"] == "hot_invoice_20"
+
+
+@pytestmark_db
+@pytest.mark.anyio
+async def test_bot_invoice_addon_button_only_on_first_plus_pro(no_side_effects, monkeypatch):
+    async def _choice(user, slot):
+        return False
+
+    monkeypatch.setattr(dip, "get_invoice_choice", _choice)
+    db = await _session()
+    try:
+        await dip.seed_slots(db, [
+            {"slot_no": 1, "ip": "45.136.136.230", "squad_uuid": SQUAD_1},
+            {"slot_no": 2, "ip": "45.136.136.231", "squad_uuid": SQUAD_2},
+        ])
+        user, _ = await _user_with_subscription(db, telegram_id=400, balance=0)
+
+        for plan_code in ("plus", "pro"):
+            addon = await dip.bot_invoice_addon(db, user, 30, plan_code=plan_code, first_purchase=True)
+            assert addon == {"available": True, "selected": False, "toggleable": True, "price_kopeks": 29000}
+
+        # Solo и любые повторные покупки/продления — без кнопки и без IP.
+        assert (await dip.bot_invoice_addon(db, user, 30, plan_code="solo", first_purchase=True))["available"] is False
+        assert (await dip.bot_invoice_addon(db, user, 30, plan_code="pro", first_purchase=False))["available"] is False
+    finally:
+        await db.close()
+
+
+@pytestmark_db
+@pytest.mark.anyio
+async def test_bot_invoice_addon_owner_renews_ip_without_button(no_side_effects):
+    db = await _session()
+    try:
+        await dip.seed_slots(db, [{"slot_no": 1, "ip": "45.136.136.230", "squad_uuid": SQUAD_1}])
+        user, sub = await _user_with_subscription(db, telegram_id=401, balance=29000)
+        slot = await dip.charge_and_apply(db, user, sub, price_kopeks=29000)
+
+        # Продление IP включено: IP в счёте на любом тарифе и продлении, кнопки нет.
+        for plan_code, first in (("solo", False), ("plus", False), ("pro", True)):
+            addon = await dip.bot_invoice_addon(db, user, 90, plan_code=plan_code, first_purchase=first)
+            assert addon == {"available": True, "selected": True, "toggleable": False, "price_kopeks": 87000}
+
+        # На удержании (подписка истекла) — тоже в счёте: тот же адрес вернётся.
+        await dip.put_on_hold(db, slot)
+        addon = await dip.bot_invoice_addon(db, user, 30, plan_code="plus", first_purchase=False)
+        assert addon["selected"] is True and addon["toggleable"] is False
+
+        # Продление IP выключено: счёт без IP и без кнопки.
+        await dip.set_autorenew(db, slot, False)
+        addon = await dip.bot_invoice_addon(db, user, 30, plan_code="pro", first_purchase=True)
+        assert addon == {"available": False, "selected": False, "toggleable": False, "price_kopeks": 0}
+    finally:
+        await db.close()

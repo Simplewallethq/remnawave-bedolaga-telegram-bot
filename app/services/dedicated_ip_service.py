@@ -324,6 +324,51 @@ async def invoice_addon(db: AsyncSession, user: User, period_days: int) -> dict:
     }
 
 
+# Кнопка «Добавить IP» на счёте бота — только на первой покупке этих тарифов.
+INVOICE_BUTTON_PLAN_CODES = ("plus", "pro")
+
+
+async def bot_invoice_addon(
+    db: AsyncSession,
+    user: User,
+    period_days: int,
+    *,
+    plan_code: Optional[str],
+    first_purchase: bool,
+) -> dict:
+    """IP на счёте тарифа в боте: {"available", "selected", "toggleable", "price_kopeks"}.
+
+    available — IP может входить в этот счёт, selected — входит, toggleable — показать
+    кнопку «Добавить/Убрать». Кабинет живёт на invoice_addon.
+
+    - У юзера есть IP (оплачен или на удержании) и продление IP включено — IP в счёте
+      без кнопки: отключают в «Мой IP», иначе при ручном продлении адрес уйдёт на удержание.
+    - IP есть, продление выключено — счёт без IP.
+    - IP нет — кнопка только при первой покупке Plus/Pro и при свободном слоте.
+    """
+    off = {"available": False, "selected": False, "toggleable": False, "price_kopeks": 0}
+    if not is_feature_enabled_for(user):
+        return off
+    if not subscription_can_take_ip(await _user_subscription(db, user)):
+        return off
+    price = price_for_period_kopeks(period_days)
+    slot = await get_user_slot(db, user.id)
+    if slot is not None:
+        if not slot.autorenew:
+            return off
+        return {"available": True, "selected": True, "toggleable": False, "price_kopeks": price}
+    if not first_purchase or (plan_code or "").lower() not in INVOICE_BUTTON_PLAN_CODES:
+        return off
+    if await count_free_slots(db) <= 0:
+        return off
+    return {
+        "available": True,
+        "selected": await get_invoice_choice(user, None),
+        "toggleable": True,
+        "price_kopeks": price,
+    }
+
+
 
 def _iso(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat() if value is not None else None

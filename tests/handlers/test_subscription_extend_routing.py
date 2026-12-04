@@ -455,3 +455,36 @@ async def test_user_service_balance_notification_uses_subscription_extend_callba
     assert sent is True
     reply_markup = bot.send_message.await_args.kwargs["reply_markup"]
     assert reply_markup.inline_keyboard[0][0].callback_data == "subscription_extend"
+
+
+async def test_dedicated_ip_addon_button_only_when_toggleable(monkeypatch):
+    from app.services import dedicated_ip_service
+
+    user = SimpleNamespace(language="ru", telegram_id=1)
+    paid_until = datetime(2027, 3, 4, 12, 0)
+
+    monkeypatch.setattr(
+        dedicated_ip_service,
+        "bot_invoice_addon",
+        AsyncMock(return_value={"available": True, "selected": False, "toggleable": True, "price_kopeks": 29000}),
+    )
+    first_buy = await tariffs._dedicated_ip_addon(
+        AsyncMock(), user, 30, plan_code="plus", first_purchase=True,
+        paid_until=paid_until, toggle_callback="dip_inv:purchase:plus:30",
+    )
+    assert first_buy["toggle_callback"] == "dip_inv:purchase:plus:30"
+    assert "paid_until" not in first_buy
+
+    # Владелец IP с включённым продлением: IP в счёте, кнопки нет, дата для строки.
+    monkeypatch.setattr(
+        dedicated_ip_service,
+        "bot_invoice_addon",
+        AsyncMock(return_value={"available": True, "selected": True, "toggleable": False, "price_kopeks": 87000}),
+    )
+    owner = await tariffs._dedicated_ip_addon(
+        AsyncMock(), user, 90, plan_code="solo", first_purchase=False,
+        paid_until=paid_until, toggle_callback="dip_inv:renew:1:90",
+    )
+    assert "toggle_callback" not in owner
+    assert owner["selected"] is True
+    assert owner["paid_until"] == "04.03.2027"

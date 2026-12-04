@@ -287,13 +287,24 @@ async def _render_invoice(
             # Строка про IP — сразу под «Стоимость услуги».
             from app.services import dedicated_ip_service
 
-            ip_line = texts.t(
-                "DEDICATED_IP_INVOICE_INCLUDED_LINE",
-                "{e_lock} В том числе выделенный IP: {amount}",
-            ).format(
-                amount=settings.format_price(int(dedicated_ip.get("price_kopeks") or 0)),
-                **dedicated_ip_service.white_emoji(db_user),
-            )
+            ip_amount = settings.format_price(int(dedicated_ip.get("price_kopeks") or 0))
+            if dedicated_ip.get("toggle_callback") or not dedicated_ip.get("paid_until"):
+                ip_line = texts.t(
+                    "DEDICATED_IP_INVOICE_INCLUDED_LINE",
+                    "{e_lock} В том числе выделенный IP: {amount}",
+                ).format(amount=ip_amount, **dedicated_ip_service.white_emoji(db_user))
+            else:
+                # IP уже есть и продлевается вместе с подпиской: кнопки «Убрать» нет,
+                # подсказываем, где отключить.
+                ip_line = texts.t(
+                    "DEDICATED_IP_INVOICE_RENEW_LINE",
+                    "{e_lock} Выделенный IP до {date} — {amount}. "
+                    "Отключить: Управление подпиской → Мой IP",
+                ).format(
+                    date=dedicated_ip["paid_until"],
+                    amount=ip_amount,
+                    **dedicated_ip_service.white_emoji(db_user),
+                )
             head, sep, tail = instructions.partition("\n")
             instructions = f"{head}\n{ip_line}{sep}{tail}" if sep else f"{head}\n{ip_line}"
         note = tariff_summary.get("note")

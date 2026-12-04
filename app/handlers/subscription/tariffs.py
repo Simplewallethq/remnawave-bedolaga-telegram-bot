@@ -1253,7 +1253,13 @@ async def start_tariff_purchase(
         return
 
     ip_addon = await _dedicated_ip_addon(
-        db, db_user, period_days, toggle_callback=f"dip_inv:purchase:{plan.code}:{period_days}"
+        db,
+        db_user,
+        period_days,
+        plan_code=plan.code,
+        first_purchase=not getattr(db_user, "has_had_paid_subscription", False),
+        paid_until=_expected_end_date(db_user, db_user.subscription, period_days, renew=False),
+        toggle_callback=f"dip_inv:purchase:{plan.code}:{period_days}",
     )
     ip_kopeks = ip_addon["price_kopeks"] if ip_addon["selected"] else 0
     cart_ip_kopeks = ip_kopeks if ip_addon["available"] else None
@@ -2128,7 +2134,13 @@ async def _execute_renewal(
             price_kopeks = hot_price
 
     ip_addon = await _dedicated_ip_addon(
-        db, db_user, period_days, toggle_callback=f"dip_inv:renew:{plan.id}:{period_days}"
+        db,
+        db_user,
+        period_days,
+        plan_code=plan.code,
+        first_purchase=False,
+        paid_until=_expected_end_date(db_user, subscription, period_days, renew=True),
+        toggle_callback=f"dip_inv:renew:{plan.id}:{period_days}",
     )
     ip_kopeks = ip_addon["price_kopeks"] if ip_addon["selected"] else 0
     cart_ip_kopeks = ip_kopeks if ip_addon["available"] else None
@@ -2257,20 +2269,47 @@ async def _all_active_server_uuids(db: AsyncSession) -> list:
 
 
 async def _dedicated_ip_addon(
-    db: AsyncSession, db_user: User, period_days: int, *, toggle_callback: str
+    db: AsyncSession,
+    db_user: User,
+    period_days: int,
+    *,
+    plan_code: str,
+    first_purchase: bool,
+    paid_until: datetime,
+    toggle_callback: str,
 ) -> dict:
-    """Кнопка «Добавить/Убрать выделенный IP» для счёта тарифа (см. dedicated_ip_service)."""
+    """Выделенный IP на счёте тарифа (см. dedicated_ip_service.bot_invoice_addon).
+
+    toggle_callback — только когда на счёте есть кнопка «Добавить/Убрать IP»;
+    paid_until — дата для строки «Выделенный IP до …», когда IP входит в счёт без кнопки.
+    """
     from app.services import dedicated_ip_service
 
     try:
-        addon = await dedicated_ip_service.invoice_addon(db, db_user, period_days)
+        addon = await dedicated_ip_service.bot_invoice_addon(
+            db, db_user, period_days, plan_code=plan_code, first_purchase=first_purchase
+        )
     except Exception as error:
         logger.warning("Выделенный IP: не удалось собрать допродажу для %s: %s", db_user.telegram_id, error)
-        addon = {"available": False, "selected": False, "price_kopeks": 0}
-    addon["toggle_callback"] = toggle_callback
+        addon = {"available": False, "selected": False, "toggleable": False, "price_kopeks": 0}
     if not addon["available"]:
         addon["selected"] = False
+    if addon.get("toggleable"):
+        addon["toggle_callback"] = toggle_callback
+    elif addon["selected"]:
+        addon["paid_until"] = paid_until.strftime("%d.%m.%Y")
     return addon
+
+
+def _expected_end_date(
+    db_user: User, subscription: Optional[Subscription], period_days: int, *, renew: bool
+) -> datetime:
+    """Конец подписки после оплаты счёта — как в finalize_tariff_purchase/renewal."""
+    now = datetime.utcnow()
+    days = period_days + cyber_monday_service.bonus_days(db_user, subscription, period_days, now)
+    if renew and subscription is not None and subscription.end_date and subscription.end_date > now:
+        return subscription.end_date + timedelta(days=days)
+    return now + timedelta(days=days)
 
 
 async def _apply_dedicated_ip_after_tariff(
