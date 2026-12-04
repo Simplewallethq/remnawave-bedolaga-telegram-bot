@@ -105,6 +105,37 @@ def country_label() -> str:
     return settings.DEDICATED_IP_COUNTRY
 
 
+# Белые премиум-эмодзи экранов IP — набор sfsymbols, тот же, что у иконок кнопок
+# (app/utils/premium_buttons.py). В тексты они подставляются плейсхолдерами
+# {e_lock}, {e_ok}…; в зеркалах — обычные эмодзи (премиум разрешён только основному боту).
+WHITE_EMOJI = {
+    "e_lock": ("6030789912205204974", "🔒"),
+    "e_ok": ("6023940002008799618", "✅"),
+    "e_no": ("6021852682262682598", "❌"),
+    "e_warn": ("6032636958595880929", "⚠️"),
+    "e_card": ("6030602393933060595", "💳"),
+    "e_renew": ("5807492110059838726", "🔄"),
+    "e_captcha": ("6024065724291488135", "🧩"),
+    "e_stop": ("6028583295447472629", "🛑"),
+    "e_user": ("6021659919835469581", "👤"),
+    "e_work": ("6021650913289050282", "💼"),
+}
+
+
+def white_emoji(user: Optional[User]) -> dict:
+    """{e_lock: '<tg-emoji …>🔒</tg-emoji>', …} для основного бота, иначе обычные эмодзи."""
+    premium = True
+    bot_id = getattr(user, "bot_id", None)
+    if bot_id is not None:
+        from app.utils.bot_registry import is_primary_bot
+
+        premium = is_primary_bot(bot_id)
+    return {
+        key: (f'<tg-emoji emoji-id="{emoji_id}">{char}</tg-emoji>' if premium else char)
+        for key, (emoji_id, char) in WHITE_EMOJI.items()
+    }
+
+
 # ---------------------------------------------------------------- доступность
 
 def is_feature_enabled_for(user: Optional[User]) -> bool:
@@ -475,7 +506,7 @@ async def apply_after_tariff(
     except NoFreeSlotError:
         logger.warning("🔒 Выделенный IP не выдан юзеру %s: пул пуст, %s коп. на балансе", user.telegram_id, price)
         await _notify_user(bot, user, "DEDICATED_IP_SOLD_OUT_AFTER_PAYMENT", (
-            "😔 Свободные выделенные IP закончились, пока шла оплата.\n\n"
+            "{e_warn} Свободные выделенные IP закончились, пока шла оплата.\n\n"
             "Подписка оформлена, а {amount} за IP остались у тебя на балансе."
         ), amount=format_rub(price))
         await notify_low_stock_if_needed(db, bot, force=True)
@@ -556,17 +587,17 @@ async def process_expirations(db: AsyncSession, bot=None) -> dict:
             await put_on_hold(db, slot, now=now)
             counters["hold"] += 1
             await _notify_user(bot, user, "DEDICATED_IP_ON_HOLD", (
-                "🔒 Выделенный IP {ip} не продлён и отключён.\n\n"
+                "{e_lock} Выделенный IP {ip} не продлён и отключён.\n\n"
                 "Держим адрес за тобой до {date}: продли подписку с IP или подключи IP "
-                "в «Управление подпиской → 🔒 Выделенный IP» — вернётся тот же адрес."
+                "в «Моя подписка → Выделенный IP» — вернётся тот же адрес."
             ), ip=slot.ip, date=_fmt_date(slot.hold_until))
         else:
             ip = slot.ip
             await release_slot(db, slot, reason="срок оплаты истёк, продление выключено")
             counters["released"] += 1
             await _notify_user(bot, user, "DEDICATED_IP_EXPIRED", (
-                "🔒 Срок выделенного IP {ip} закончился, адрес отключён.\n\n"
-                "Подключить новый можно в «Управление подпиской → 🔒 Выделенный IP»."
+                "{e_lock} Срок выделенного IP {ip} закончился, адрес отключён.\n\n"
+                "Подключить новый можно в «Моя подписка → Выделенный IP»."
             ), ip=ip)
 
     result = await db.execute(
@@ -655,7 +686,8 @@ async def _notify_user(bot, user: Optional[User], key: str, default: str, **fmt)
         target_bot = bot_for_user(user, bot)
         with use_brand_for_user(user):
             texts = get_texts(getattr(user, "language", "ru"))
-            await target_bot.send_message(user.telegram_id, texts.t(key, default).format(**fmt), parse_mode="HTML")
+            text = texts.t(key, default).format(**{**white_emoji(user), **fmt})
+            await target_bot.send_message(user.telegram_id, text, parse_mode="HTML")
     except Exception as error:
         logger.warning("dedicated_ip: не отправлено уведомление %s юзеру %s: %s", key, getattr(user, "telegram_id", None), error)
 

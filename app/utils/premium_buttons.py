@@ -58,6 +58,9 @@ CUSTOM_EMOJI = {
     "invite": "6021678620123077295",
     "support": "6023911174188308145",
     "subscription": "6021582331251268218",
+    "dedicated_ip": "6030789912205204974",
+    "question": "5807800879553715710",
+    "remove": "5807405618008433289",
 }
 
 
@@ -139,6 +142,18 @@ _EXACT_RULES: dict[str, tuple[str, str]] = {
     "👥 Пригласить друзей": ("invite", "Пригласить друзей"),
     "🎁 В магазин": ("rewards_shop", "В магазин"),
     "💬 Связаться с поддержкой": ("support", "Связаться с поддержкой"),
+    # Выделенный IP (app/handlers/subscription/dedicated_ip.py)
+    "🔒 Выделенный IP": ("dedicated_ip", "Выделенный IP"),
+    "🔒 Мой IP": ("dedicated_ip", "Мой IP"),
+    "❓ Как работает и для чего нужен": ("question", "Как работает и для чего нужен"),
+    "✅ Подключить выделенный IP": ("accept", "Подключить выделенный IP"),
+    "💳 Выбрать тариф": ("change_tariff", "Выбрать тариф"),
+    "📲 Как подключиться": ("connect", "Как подключиться"),
+    "🚫 Отключить выделенный IP": ("decline", "Отключить выделенный IP"),
+    "🔄 Включить продление": ("autopay", "Включить продление"),
+    "🚫 Да, отключить": ("decline", "Да, отключить"),
+    "↩️ Оставить IP": ("dedicated_ip", "Оставить IP"),
+    "🏠 В меню": ("home", "В меню"),
 }
 
 
@@ -158,6 +173,13 @@ def _rule_for_button(button: InlineKeyboardButton) -> tuple[str, str] | None:
         return "reset_device", text.removeprefix("🔄 ")
     if text.startswith("✅ Да, сбросить"):
         return "accept", text.removeprefix("✅ ")
+    # Выделенный IP: «Вернуть IP до … — 290 ₽» и кнопка на счёте тарифа.
+    if text.startswith("🔒 Вернуть IP"):
+        return "dedicated_ip", text.removeprefix("🔒 ")
+    if text.startswith("➕ Выделенный IP"):
+        return "dedicated_ip", text.removeprefix("➕ ")
+    if text.startswith("➖ Убрать IP"):
+        return "remove", text.removeprefix("➖ ")
 
     return None
 

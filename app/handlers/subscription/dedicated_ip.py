@@ -1,4 +1,7 @@
-"""Экраны «🔒 Выделенный IP» (Trello #141). Логика — app/services/dedicated_ip_service.py."""
+"""Экраны «Выделенный IP» (Trello #141). Логика — app/services/dedicated_ip_service.py.
+
+Эмодзи в текстах — белые премиум ({e_lock}, {e_ok}…, см. dip.white_emoji).
+"""
 
 from __future__ import annotations
 
@@ -44,26 +47,32 @@ async def subscription_menu_line(db: AsyncSession, user: User) -> Optional[str]:
     if not dip.is_feature_enabled_for(user):
         return None
     texts = get_texts(user.language)
+    em = dip.white_emoji(user)
     slot = await dip.get_user_slot(db, user.id)
     subscription = getattr(user, "subscription", None)
     country = dip.country_label()
     if slot is not None and slot.status == DedicatedIpSlot.STATUS_ACTIVE:
         if slot.autorenew:
-            return texts.t("DEDICATED_IP_MENU_LINE_ACTIVE", "✅ <b>Выделенный IP:</b> {country} до {date}").format(
-                country=country, date=_date(slot.paid_until)
+            return texts.t("DEDICATED_IP_MENU_LINE_ACTIVE", "{e_ok} <b>Выделенный IP:</b> {country} до {date}").format(
+                country=country, date=_date(slot.paid_until), **em
             )
         return texts.t(
-            "DEDICATED_IP_MENU_LINE_NO_RENEW", "✅ <b>Выделенный IP:</b> {country} до {date}, не продлевается"
-        ).format(country=country, date=_date(slot.paid_until))
+            "DEDICATED_IP_MENU_LINE_NO_RENEW", "{e_ok} <b>Выделенный IP:</b> {country} до {date}, не продлевается"
+        ).format(country=country, date=_date(slot.paid_until), **em)
     if slot is not None and slot.status == DedicatedIpSlot.STATUS_HOLD:
-        return texts.t("DEDICATED_IP_MENU_LINE_HOLD", "⚠️ <b>Выделенный IP:</b> не продлён, держим до {date}").format(
-            date=_date(slot.hold_until)
+        return texts.t("DEDICATED_IP_MENU_LINE_HOLD", "{e_warn} <b>Выделенный IP:</b> не продлён, держим до {date}").format(
+            date=_date(slot.hold_until), **em
         )
     if not await dip.is_on_sale(db, user):
         return None
     if not dip.subscription_is_eligible(subscription):
-        return texts.t("DEDICATED_IP_MENU_LINE_TEASER", "❌ <b>Выделенный IP:</b> доступен с платной подпиской")
-    return texts.t("DEDICATED_IP_MENU_LINE_NONE", "❌ <b>Выделенный IP:</b> не подключён")
+        return texts.t(
+            "DEDICATED_IP_MENU_LINE_TEASER",
+            "{e_lock} <b>Выделенный IP:</b> меньше капч и блокировок — с платной подпиской",
+        ).format(**em)
+    return texts.t(
+        "DEDICATED_IP_MENU_LINE_NONE", "{e_lock} <b>Выделенный IP:</b> не подключён — меньше капч и блокировок"
+    ).format(**em)
 
 
 async def subscription_menu_button(db: AsyncSession, user: User) -> Optional[types.InlineKeyboardButton]:
@@ -102,11 +111,17 @@ async def show_dedicated_ip(
 ) -> None:
     """Экран по состоянию: «Мой IP», оффер, тизер (триал/нет подписки) или «нет свободных»."""
     texts = get_texts(db_user.language)
+    em = dip.white_emoji(db_user)
     country = dip.country_label()
     back_rows = [[_btn(texts.t("BACK_BUTTON", "⬅️ Назад"), "subscription")]]
 
     if not dip.is_feature_enabled_for(db_user):
-        await _render(target, texts.t("DEDICATED_IP_UNAVAILABLE", "🔒 Выделенный IP сейчас недоступен."), back_rows, is_message=is_message)
+        await _render(
+            target,
+            texts.t("DEDICATED_IP_UNAVAILABLE", "{e_lock} Выделенный IP сейчас недоступен.").format(**em),
+            back_rows,
+            is_message=is_message,
+        )
         return
 
     slot = await dip.get_user_slot(db, db_user.id)
@@ -121,9 +136,9 @@ async def show_dedicated_ip(
             target,
             texts.t(
                 "DEDICATED_IP_SOLD_OUT",
-                "🔒 <b>Выделенный IP</b>\n\n"
+                "{e_lock} <b>Выделенный IP</b>\n\n"
                 "Свободные адреса временно закончились — мы уже добавляем новые. Загляни позже.",
-            ),
+            ).format(**em),
             back_rows,
             is_message=is_message,
         )
@@ -132,10 +147,15 @@ async def show_dedicated_ip(
     if not dip.subscription_is_eligible(subscription):
         text = texts.t(
             "DEDICATED_IP_TEASER",
-            "🔒 <b>Выделенный IP</b>\n\n"
-            "Личный IP-адрес ({country}) — только для тебя: без капч и блокировок из-за чужих нарушений.\n\n"
-            "Подключается к платной подписке — выбери тариф и добавь IP прямо при оплате.",
-        ).format(country=country)
+            "{e_lock} <b>Выделенный IP</b>\n\n"
+            "Личный IP-адрес ({country}), которым пользуешься только ты. "
+            "Сайты перестают путать тебя с сотнями чужих пользователей VPN.\n\n"
+            "{e_ok} меньше капч и проверок «вы не робот?»\n"
+            "{e_ok} никаких блокировок из-за чужих нарушений\n"
+            "{e_ok} постоянный адрес для работы и белых списков\n\n"
+            "Подключается к платной подписке за {monthly}/мес: выбери тариф и нажми "
+            "«Выделенный IP» на экране оплаты — адрес выдадим сразу.",
+        ).format(country=country, monthly=dip.format_rub(dip.price_per_month_kopeks()), **em)
         rows = [
             [_btn(texts.t("DEDICATED_IP_CHOOSE_TARIFF_BUTTON", "💳 Выбрать тариф"), "subscription_tariffs")],
             [_btn(texts.t("DEDICATED_IP_INFO_BUTTON", "❓ Как работает и для чего нужен"), "dip_info")],
@@ -147,11 +167,16 @@ async def show_dedicated_ip(
     price = dip.price_for_remaining_kopeks(subscription.end_date)
     text = texts.t(
         "DEDICATED_IP_OFFER",
-        "🔒 <b>Выделенный IP</b>\n\n"
-        "Личный IP-адрес ({country}) — только для тебя: меньше капч и блокировок из-за чужих нарушений.\n\n"
-        "💰 До конца подписки (до {date}): <b>{price}</b>\n"
-        "🔄 Дальше: +{monthly}/мес к подписке, отключить можно в любой момент.",
+        "{e_lock} <b>Выделенный IP</b>\n\n"
+        "Личный IP-адрес ({country}), которым пользуешься только ты. "
+        "Сайты перестают путать тебя с сотнями чужих пользователей VPN.\n\n"
+        "{e_ok} меньше капч и проверок «вы не робот?»\n"
+        "{e_ok} никаких блокировок из-за чужих нарушений\n"
+        "{e_ok} постоянный адрес для работы и белых списков\n\n"
+        "{e_card} До конца подписки (до {date}): <b>{price}</b>\n"
+        "{e_renew} Дальше {monthly}/мес вместе с подпиской, отключить можно в любой момент.",
     ).format(
+        **em,
         country=country,
         date=_date(subscription.end_date),
         price=dip.format_rub(price),
@@ -167,6 +192,7 @@ async def show_dedicated_ip(
 
 async def _show_my_ip(target, db_user: User, db: AsyncSession, slot: DedicatedIpSlot, *, is_message: bool = False) -> None:
     texts = get_texts(db_user.language)
+    em = dip.white_emoji(db_user)
     country = dip.country_label()
     subscription = getattr(db_user, "subscription", None)
     back = [_btn(texts.t("BACK_BUTTON", "⬅️ Назад"), "subscription")]
@@ -174,10 +200,11 @@ async def _show_my_ip(target, db_user: User, db: AsyncSession, slot: DedicatedIp
     if slot.status == DedicatedIpSlot.STATUS_HOLD:
         text = texts.t(
             "DEDICATED_IP_HOLD_SCREEN",
-            "🔒 <b>Мой выделенный IP</b>\n\n"
+            "{e_lock} <b>Мой выделенный IP</b>\n\n"
             "Адрес: <code>{ip}</code> ({country})\n"
-            "IP не продлён и отключён. Держим адрес за тобой до {date}.",
-        ).format(ip=slot.ip, country=country, date=_date(slot.hold_until))
+            "{e_warn} IP не продлён и отключён. Держим адрес за тобой до {date}, "
+            "потом он уйдёт другому пользователю.",
+        ).format(ip=slot.ip, country=country, date=_date(slot.hold_until), **em)
         rows = []
         if dip.subscription_is_eligible(subscription):
             price = dip.price_for_remaining_kopeks(subscription.end_date)
@@ -206,12 +233,12 @@ async def _show_my_ip(target, db_user: User, db: AsyncSession, slot: DedicatedIp
 
     text = texts.t(
         "DEDICATED_IP_MY_SCREEN",
-        "🔒 <b>Мой выделенный IP</b>\n\n"
+        "{e_lock} <b>Мой выделенный IP</b>\n\n"
         "Адрес: <code>{ip}</code> ({country})\n"
         "Оплачен до: {date}\n"
         "{renew_line}\n\n"
-        "В приложении выбери сервер «🔒 Мой IP».",
-    ).format(ip=slot.ip, country=country, date=_date(slot.paid_until), renew_line=renew_line)
+        "В приложении выбери сервер «Мой IP». Не видишь его — обнови подписку в приложении.",
+    ).format(ip=slot.ip, country=country, date=_date(slot.paid_until), renew_line=renew_line, **em)
     rows = [
         [_btn(texts.t("DEDICATED_IP_HOWTO_BUTTON", "📲 Как подключиться"), "howto")],
         [toggle],
@@ -229,19 +256,27 @@ async def handle_dedicated_ip_info(callback: types.CallbackQuery, db_user: User,
     texts = get_texts(db_user.language)
     text = texts.t(
         "DEDICATED_IP_INFO",
-        "🔒 <b>Выделенный IP: как работает и зачем</b>\n\n"
-        "Обычный VPN-сервер с одним IP-адресом делят сотни людей. Если кто-то из них "
-        "нарушает правила, сайты начинают показывать капчи или блокируют адрес целиком — "
-        "и тебя заодно.\n\n"
-        "Выделенный IP — адрес ({country}), которым пользуешься только ты.\n\n"
-        "<b>Пригодится, если:</b>\n"
-        "🤖 Google, ChatGPT, Instagram постоянно просят капчу\n"
-        "⛔️ сервисы не пускают «с подозрительного адреса»\n"
-        "💼 нужен постоянный IP для работы или белых списков\n\n"
-        "<b>Как пользоваться:</b> после оплаты в приложении появится сервер «🔒 Мой IP». "
-        "Выбирай его, когда нужен свой адрес, в остальное время — любые обычные серверы.\n\n"
-        "💰 {monthly}/мес, продлевается вместе с подпиской, отключить можно в любой момент.",
-    ).format(country=dip.country_label(), monthly=dip.format_rub(dip.price_per_month_kopeks()))
+        "{e_lock} <b>Выделенный IP: как работает и зачем</b>\n\n"
+        "На обычном VPN один IP-адрес делят сотни людей. Сайты видят с него поток входов "
+        "и защищаются: капчи, подтверждение входа, блокировка адреса. Хватит одного "
+        "нарушителя среди соседей — и ограничения получаешь ты.\n\n"
+        "Выделенный IP ({country}) — адрес только твой: его репутация зависит только от тебя.\n\n"
+        "<b>Что это даёт:</b>\n"
+        "{e_captcha} меньше капч в Google, YouTube, ChatGPT\n"
+        "{e_stop} никаких блокировок из-за чужих действий\n"
+        "{e_user} соцсети и почта реже просят подтвердить вход\n"
+        "{e_work} постоянный IP для работы и белых списков\n\n"
+        "<b>Как пользоваться:</b> адрес выдаём сразу после оплаты — в приложении появится "
+        "сервер «Мой IP». Включай его, когда нужен свой адрес, в остальное время — любые серверы.\n\n"
+        "{e_card} {monthly}/мес — около {daily} в день. Продлевается вместе с подпиской, "
+        "отключить можно в любой момент.",
+    ).format(
+        **dip.white_emoji(db_user),
+        country=dip.country_label(),
+        monthly=dip.format_rub(dip.price_per_month_kopeks()),
+        # В день — вверх до целого рубля: 290 ₽/мес → «около 10 ₽».
+        daily=dip.format_rub(-(-dip.price_per_month_kopeks() // 3000) * 100),
+    )
     subscription = getattr(db_user, "subscription", None)
     rows = []
     if dip.is_feature_enabled_for(db_user) and await dip.count_free_slots(db) > 0:
@@ -260,7 +295,7 @@ async def _resolve_purchase(db: AsyncSession, db_user: User):
     """(subscription, price) для покупки к действующей подписке или (None, текст ошибки)."""
     texts = get_texts(db_user.language)
     if not dip.is_feature_enabled_for(db_user):
-        return None, texts.t("DEDICATED_IP_UNAVAILABLE", "🔒 Выделенный IP сейчас недоступен.")
+        return None, texts.t("DEDICATED_IP_UNAVAILABLE_ALERT", "Выделенный IP сейчас недоступен.")
     subscription = getattr(db_user, "subscription", None)
     if not dip.subscription_is_eligible(subscription):
         return None, texts.t("DEDICATED_IP_NEEDS_SUBSCRIPTION", "Выделенный IP подключается к платной подписке.")
@@ -305,8 +340,8 @@ async def handle_dedicated_ip_buy(
         back_callback=MENU_CALLBACK,
         balance_callback="dip_pay_balance",
         note=texts.t(
-            "DEDICATED_IP_INVOICE_NOTE", "🔒 Выделенный IP до {date}"
-        ).format(date=_date(subscription.end_date)),
+            "DEDICATED_IP_INVOICE_NOTE", "{e_lock} Выделенный IP до {date}"
+        ).format(date=_date(subscription.end_date), **dip.white_emoji(db_user)),
     )
     logger.info("🔒 Счёт на выделенный IP для %s: %s коп. до %s", db_user.telegram_id, price, subscription.end_date)
 
@@ -342,10 +377,10 @@ def _ready_text(user: User, slot: DedicatedIpSlot) -> str:
     texts = get_texts(user.language)
     return texts.t(
         "DEDICATED_IP_READY",
-        "✅ Готово! Твой выделенный IP: <code>{ip}</code> ({country})\n\n"
-        "В приложении появился сервер «🔒 Мой IP» — выбери его.\n"
+        "{e_ok} Готово! Твой выделенный IP: <code>{ip}</code> ({country})\n\n"
+        "В приложении появился сервер «Мой IP» — выбери его.\n"
         "Не видишь? Обнови подписку в приложении.",
-    ).format(ip=slot.ip, country=dip.country_label())
+    ).format(ip=slot.ip, country=dip.country_label(), **dip.white_emoji(user))
 
 
 def _ready_rows(user: User) -> list:

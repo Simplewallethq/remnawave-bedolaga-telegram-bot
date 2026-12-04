@@ -1106,7 +1106,7 @@ async def _auto_dedicated_ip_purchase(
     except dedicated_ip_service.NoFreeSlotError:
         logger.warning("🔒 Автопокупка IP: пул пуст, деньги пользователя %s на балансе", user.telegram_id)
         await dedicated_ip_service._notify_user(bot, user, "DEDICATED_IP_SOLD_OUT_AFTER_PAYMENT", (
-            "😔 Свободные выделенные IP закончились, пока шла оплата.\n\n"
+            "{e_warn} Свободные выделенные IP закончились, пока шла оплата.\n\n"
             "{amount} остались у тебя на балансе."
         ), amount=dedicated_ip_service.format_rub(price))
         await dedicated_ip_service.notify_low_stock_if_needed(db, bot, force=True)

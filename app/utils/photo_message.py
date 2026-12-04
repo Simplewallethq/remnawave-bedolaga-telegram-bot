@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 
 from aiogram import types
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
@@ -13,6 +14,13 @@ from .message_patch import (
     prepare_privacy_safe_kwargs,
 )
 from app.utils.bot_registry import get_logo_for_bot, resolve_photo_for_bot
+
+# Разметка премиум-эмодзи не входит в лимит подписи Telegram: считаем видимый текст.
+_TG_EMOJI_TAG_RE = re.compile(r"</?tg-emoji[^>]*>")
+
+
+def _caption_length(caption: str) -> int:
+    return len(_TG_EMOJI_TAG_RE.sub("", caption))
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +130,7 @@ async def edit_or_answer_photo(
         return
 
     # Если текст слишком длинный для caption — отправим как текст
-    if caption and len(caption) > 1000:
+    if caption and _caption_length(caption) > 1000:
         try:
             if callback.message.photo:
                 await callback.message.delete()
