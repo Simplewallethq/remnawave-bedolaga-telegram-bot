@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database.crud.copycat import get_copycat_bot_by_token
 from app.database.crud.user import create_user, get_user_by_telegram_id
-from app.database.models import CopycatBot, User, UserStatus
+from app.database.models import ConstructorStartSource, CopycatBot, User, UserStatus
 from app.services import owner_platform_service as platform
 from app.services.blacklist_service import blacklist_service
 
@@ -103,6 +103,49 @@ def refresh_runtime_in_background() -> None:
     task = asyncio.create_task(platform.refresh_runtime())
     _refresh_tasks.add(task)  # держим ссылку: иначе задачу может собрать GC
     task.add_done_callback(_refresh_tasks.discard)
+
+
+# ---------------------------------------------------------------- метки /start
+
+# Метка из ссылки t.me/<бот>?start=<метка>: Telegram разрешает в ней
+# A-Z, a-z, 0-9, _ и -, до 64 символов.
+_START_SOURCE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def start_source(text: Optional[str]) -> Optional[str]:
+    """Метка из «/start <метка>»; None — без метки или мусор."""
+    parts = (text or "").split(maxsplit=1)
+    if len(parts) < 2 or not parts[0].startswith("/start"):
+        return None
+    source = parts[1].strip()
+    return source if _START_SOURCE_RE.match(source) else None
+
+
+async def record_start_source(db: AsyncSession, telegram_id: int, source: str) -> None:
+    """Запомнить, что пользователь пришёл по метке: первый раз — новая строка,
+    повторно — счётчик и время последнего /start. Сбой не мешает /start."""
+    from sqlalchemy import select
+
+    now = datetime.utcnow()
+    try:
+        row = await db.scalar(
+            select(ConstructorStartSource).where(
+                ConstructorStartSource.telegram_id == telegram_id,
+                ConstructorStartSource.source == source,
+            )
+        )
+        if row is None:
+            db.add(ConstructorStartSource(telegram_id=telegram_id, source=source, starts=1, first_at=now, last_at=now))
+        else:
+            row.starts = (row.starts or 0) + 1
+            row.last_at = now
+        await db.commit()
+    except IntegrityError:
+        # Два /start подряд: строку уже вставил параллельный апдейт.
+        await db.rollback()
+    except Exception as error:  # noqa: BLE001 - метка вторична
+        await db.rollback()
+        logger.warning("Конструктор: не удалось записать метку %s для %s: %s", source, telegram_id, error)
 
 
 # ---------------------------------------------------------------- аккаунт

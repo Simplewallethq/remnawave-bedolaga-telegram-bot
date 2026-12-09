@@ -176,3 +176,57 @@ async def test_topup_sends_updated_commission_notification(monkeypatch):
     button = _referral_button(send_call)
     assert button.text == "🔗 Моя ссылка"
     assert button.callback_data == "referral"
+
+
+async def _topup_notification(monkeypatch, *, copycat: bool):
+    from app.config import settings
+    from app.services import constructor_promo_service
+
+    monkeypatch.setattr(settings, "CONSTRUCTOR_PROMO_ENABLED", True, raising=False)
+    monkeypatch.setattr(settings, "CONSTRUCTOR_PROMO_BOT_USERNAME", "VPNConstructorApp", raising=False)
+    monkeypatch.setattr(settings, "OWNER_DEFAULT_REVSHARE_PERCENT", 70, raising=False)
+    from dataclasses import replace
+
+    from app.branding.profile import primary_profile
+
+    brand = replace(primary_profile(), is_copycat=copycat)
+    monkeypatch.setattr("app.branding.context.current_brand", lambda: brand)
+    assert constructor_promo_service.is_enabled()
+
+    user = SimpleNamespace(
+        id=1, telegram_id=101, full_name="Friend", referred_by_id=2,
+        has_made_first_topup=False, referral_total_topup_kopeks=0,
+    )
+    referrer = SimpleNamespace(
+        id=2, telegram_id=202, full_name="Referrer",
+        referral_commission_percent=50, qualified_referrals_count=0,
+    )
+    db = SimpleNamespace(commit=AsyncMock())
+    bot = SimpleNamespace(send_message=AsyncMock())
+    monkeypatch.setattr(referral_service, "get_user_by_id", AsyncMock(side_effect=[user, referrer]))
+    monkeypatch.setattr(referral_service, "add_user_balance", AsyncMock())
+    monkeypatch.setattr(referral_service, "create_referral_earning", AsyncMock())
+    monkeypatch.setattr("app.services.cabinet_notification_service.notify", AsyncMock())
+
+    assert await referral_service.process_referral_topup(db, user.id, 10000, bot) is True
+    return bot.send_message.await_args
+
+
+async def test_commission_notification_promotes_constructor_in_leto(monkeypatch):
+    send_call = await _topup_notification(monkeypatch, copycat=False)
+
+    assert _message_text(send_call).endswith(
+        "\n\n🚀 Есть канал или чат? Со своим VPN-ботом будешь получать 70% "
+        "со всех клиентов. Запуск за 5 минут."
+    )
+    rows = send_call.kwargs["reply_markup"].inline_keyboard
+    assert rows[0][0].callback_data == "referral"
+    assert rows[1][0].text == "🚀 Свой VPN-бот"
+    assert rows[1][0].url == "https://t.me/VPNConstructorApp?start=leto_notify"
+
+
+async def test_commission_notification_in_copycat_has_no_constructor(monkeypatch):
+    send_call = await _topup_notification(monkeypatch, copycat=True)
+
+    assert "VPN-бот" not in _message_text(send_call)
+    assert len(send_call.kwargs["reply_markup"].inline_keyboard) == 1

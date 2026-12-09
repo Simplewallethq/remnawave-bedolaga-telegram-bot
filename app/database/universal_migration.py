@@ -2092,6 +2092,52 @@ async def add_year_upsell_schema() -> bool:
         return False
 
 
+async def create_constructor_start_sources_table() -> bool:
+    """Метки /start бота-конструктора (продвижение конструктора в Leto).
+
+    Таблицу обычно создаёт create_all раньше — здесь идемпотентный фолбэк.
+    """
+    try:
+        if await check_table_exists('constructor_start_sources'):
+            logger.info("ℹ️ Таблица constructor_start_sources уже существует")
+            return True
+
+        db_type = await get_database_type()
+        if db_type == 'sqlite':
+            id_column = "id INTEGER PRIMARY KEY AUTOINCREMENT"
+            now_default = "CURRENT_TIMESTAMP"
+        elif db_type == 'postgresql':
+            id_column = "id SERIAL PRIMARY KEY"
+            now_default = "NOW()"
+        else:
+            id_column = "id INT AUTO_INCREMENT PRIMARY KEY"
+            now_default = "CURRENT_TIMESTAMP"
+
+        statements = [
+            f"""
+            CREATE TABLE constructor_start_sources (
+                {id_column},
+                telegram_id BIGINT NOT NULL,
+                source VARCHAR(64) NOT NULL,
+                starts INTEGER NOT NULL DEFAULT 1,
+                first_at TIMESTAMP NOT NULL DEFAULT {now_default},
+                last_at TIMESTAMP NOT NULL DEFAULT {now_default},
+                CONSTRAINT uq_constructor_start_sources_tg_source UNIQUE (telegram_id, source)
+            )
+            """,
+            "CREATE INDEX ix_constructor_start_sources_telegram_id ON constructor_start_sources (telegram_id)",
+            "CREATE INDEX ix_constructor_start_sources_source ON constructor_start_sources (source)",
+        ]
+        async with engine.begin() as conn:
+            for statement in statements:
+                await conn.execute(text(statement))
+        logger.info("✅ Таблица constructor_start_sources создана")
+        return True
+    except Exception as error:
+        logger.error(f"Ошибка создания constructor_start_sources: {error}")
+        return False
+
+
 async def add_trial_paid_offer_columns() -> bool:
     """Колонки A/B «доступ за 1 ₽ вместо триала».
 
@@ -9552,6 +9598,12 @@ async def run_universal_migration():
         else:
             logger.warning("⚠️ Проблемы со схемой A/B «год вместо месяца»")
 
+        logger.info("=== ТАБЛИЦА МЕТОК КОНСТРУКТОРА (CONSTRUCTOR_START_SOURCES) ===")
+        if await create_constructor_start_sources_table():
+            logger.info("✅ Таблица меток конструктора готова")
+        else:
+            logger.warning("⚠️ Проблемы с таблицей меток конструктора")
+
         logger.info("=== СОЗДАНИЕ ТАБЛИЦЫ AD_CAMPAIGN_VISITS ===")
         ad_visits_ready = await create_ad_campaign_visits_table()
         if ad_visits_ready:
@@ -9705,6 +9757,7 @@ async def check_migration_status():
             "users_trial_offer_variant_column": False,
             "users_year_upsell_variant_column": False,
             "year_upsell_events_table": False,
+            "constructor_start_sources_table": False,
             "subscriptions_is_paid_trial_column": False,
             "users_referral_commission_percent_column": False,
             "subscription_crypto_link_column": False,
@@ -9808,6 +9861,7 @@ async def check_migration_status():
         status["users_trial_offer_variant_column"] = await check_column_exists('users', 'trial_offer_variant')
         status["users_year_upsell_variant_column"] = await check_column_exists('users', 'year_upsell_variant')
         status["year_upsell_events_table"] = await check_table_exists('year_upsell_events')
+        status["constructor_start_sources_table"] = await check_table_exists('constructor_start_sources')
         status["subscriptions_is_paid_trial_column"] = await check_column_exists('subscriptions', 'is_paid_trial')
         status["users_referral_commission_percent_column"] = await check_column_exists('users', 'referral_commission_percent')
         status["subscription_crypto_link_column"] = await check_column_exists('subscriptions', 'subscription_crypto_link')
@@ -9894,6 +9948,7 @@ async def check_migration_status():
             "users_trial_offer_variant_column": "Колонка варианта A/B платного триала у пользователей",
             "users_year_upsell_variant_column": "Колонка группы A/B «год вместо месяца» у пользователей",
             "year_upsell_events_table": "Журнал A/B «год вместо месяца»",
+            "constructor_start_sources_table": "Метки /start бота-конструктора",
             "subscriptions_is_paid_trial_column": "Колонка is_paid_trial в subscriptions",
             "users_referral_commission_percent_column": "Колонка процента реферальной комиссии у пользователей",
             "subscription_crypto_link_column": "Колонка subscription_crypto_link в subscriptions",

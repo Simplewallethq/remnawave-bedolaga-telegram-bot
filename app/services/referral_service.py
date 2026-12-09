@@ -10,6 +10,7 @@ from app.branding.context import use_brand_for_user
 from app.database.crud.user import add_user_balance, get_user_by_id
 from app.database.crud.referral import create_referral_earning
 from app.localization.texts import get_texts
+from app.services import constructor_promo_service as constructor_promo
 from app.utils.bot_registry import bot_for_user
 from app.utils.user_utils import get_effective_referral_commission_percent
 
@@ -39,10 +40,11 @@ async def send_referral_notification(
         logger.error(f"❌ Ошибка отправки уведомления пользователю {user_id}: {e}")
 
 
-def get_referral_link_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="🔗 Моя ссылка", callback_data="referral")
-    ]])
+def get_referral_link_keyboard(constructor_url: str | None = None) -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton(text="🔗 Моя ссылка", callback_data="referral")]]
+    if constructor_url:
+        rows.append([InlineKeyboardButton(text="🚀 Свой VPN-бот", url=constructor_url)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def process_referral_registration(
@@ -249,11 +251,19 @@ async def process_referral_topup(
                     commission_percent=commission_percent,
                     min_withdrawal=settings.REFERRAL_WITHDRAWAL_MIN_RUBLES,
                 )
+                constructor_url = None
+                if constructor_promo.is_shown_in_current_brand():
+                    constructor_url = constructor_promo.promo_url(constructor_promo.SOURCE_REFERRAL_NOTIFY)
+                    commission_notification += "\n\n" + get_texts(getattr(referrer, "language", None)).t(
+                        "CONSTRUCTOR_PROMO_NOTIFY_TEXT",
+                        "🚀 Есть канал или чат? Со своим VPN-ботом будешь получать {percent}% "
+                        "со всех клиентов. Запуск за 5 минут.",
+                    ).format(percent=constructor_promo.owner_percent())
                 await send_referral_notification(
                     bot_for_user(referrer, bot),
                     referrer.telegram_id,
                     commission_notification,
-                    reply_markup=get_referral_link_keyboard(),
+                    reply_markup=get_referral_link_keyboard(constructor_url),
                 )
 
         return True

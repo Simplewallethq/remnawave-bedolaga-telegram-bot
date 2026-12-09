@@ -3234,6 +3234,29 @@ class BotOwner(Base):
         return f"<BotOwner id={self.id} user_id={self.user_id} mode={self.mode}>"
 
 
+class ConstructorStartSource(Base):
+    """Откуда пришли в бот-конструктор: метка из ссылки t.me/<бот>?start=<метка>.
+
+    Одна строка на пару (Telegram ID, метка): первый и последний /start с ней
+    и число таких /start. Telegram ID тот же, что у пользователя в Leto и у
+    владельца витрин в боте-платформе, — по нему склеивается воронка
+    «увидел в Leto → открыл конструктор → создал бота → продажи в боте».
+    """
+
+    __tablename__ = "constructor_start_sources"
+
+    id = Column(Integer, primary_key=True)
+    telegram_id = Column(BigInteger, nullable=False, index=True)
+    source = Column(String(64), nullable=False, index=True)
+    starts = Column(Integer, nullable=False, default=1)
+    first_at = Column(DateTime, nullable=False, default=func.now())
+    last_at = Column(DateTime, nullable=False, default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("telegram_id", "source", name="uq_constructor_start_sources_tg_source"),
+    )
+
+
 class OwnerPayout(Base):
     """Заявка владельца витрин на вывод заработка в USDT TRC-20.
 

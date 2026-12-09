@@ -15,6 +15,11 @@ from app.utils.bot_registry import bot_for_user, get_bot_instance, is_copycat_bo
 from app.database.database import AsyncSessionLocal
 from app.database.models import InteractiveNotificationLog, Subscription, User
 from app.services.cold_solo_offer_service import cold_solo_offer_service
+from app.services.constructor_promo_mailing_service import (
+    SLOT_KEY as CONSTRUCTOR_PROMO_SLOT_KEY,
+    SLOT_TIME as CONSTRUCTOR_PROMO_SLOT_TIME,
+    constructor_promo_mailing_service,
+)
 from app.services.hot_invoice_offer_service import (
     HotInvoiceCandidate,
     hot_invoice_offer_service,
@@ -123,6 +128,7 @@ class InteractiveNotificationService:
             legacy_review_bonus_service.SLOT_KEY,
             datetime_time(hour=21, minute=0),
         ),
+        InteractiveNotificationSlot(CONSTRUCTOR_PROMO_SLOT_KEY, CONSTRUCTOR_PROMO_SLOT_TIME),
     )
     BATCH_LIMIT = 500
 
@@ -307,6 +313,10 @@ class InteractiveNotificationService:
             return
         if legacy_review_bonus_service.is_slot(slot.key):
             await legacy_review_bonus_service.run(self.bot)
+            return
+        if constructor_promo_mailing_service.is_slot(slot.key):
+            # Рассылки сами пишут лог и итог дня; идут в фоне.
+            constructor_promo_mailing_service.start_daily_run(self.bot)
             return
 
         payload = {

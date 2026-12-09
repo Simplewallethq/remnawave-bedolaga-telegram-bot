@@ -68,6 +68,9 @@ async def on_start(message: Message, ui: UI) -> None:
     await ui.delete(message.chat.id, message.message_id)
     uid = message.from_user.id
     async with ui.lock(uid), AsyncSessionLocal() as db:
+        source = service.start_source(message.text)
+        if source:
+            await service.record_start_source(db, uid, source)
         session = await ui.sessions.load(uid)
         if str(session.get("route", "")).startswith("wiz"):
             session["draft"] = None  # /start прерывает мастер

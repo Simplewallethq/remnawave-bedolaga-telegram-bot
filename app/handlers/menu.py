@@ -70,6 +70,7 @@ from app.services.subscription_checkout_service import (
     should_offer_checkout_resume,
 )
 from app.utils.photo_message import edit_or_answer_photo
+from app.services import constructor_promo_service as constructor_promo
 from app.services.support_settings_service import SupportSettingsService
 from app.services.trial_paid_offer_service import trial_paid_offer_service
 from app.services.main_menu_button_service import MainMenuButtonService
@@ -2052,6 +2053,19 @@ async def handle_referral(callback: types.CallbackQuery, db_user: User, db: Asyn
             + "</a>",
         ]
 
+    constructor_url = None
+    if constructor_promo.is_shown_in_current_brand():
+        constructor_url = constructor_promo.promo_url(constructor_promo.SOURCE_REFERRAL_SCREEN)
+        lines += [
+            "",
+            texts.t("CONSTRUCTOR_PROMO_REFERRAL_TITLE", "🚀 <b>Есть свой канал или чат?</b>"),
+            texts.t(
+                "CONSTRUCTOR_PROMO_REFERRAL_TEXT",
+                "Запусти VPN-бот под своим брендом и получай {percent}% со всех клиентов, "
+                "не только с друзей. Бесплатно, за 5 минут, без программирования.",
+            ).format(percent=constructor_promo.owner_percent()),
+        ]
+
     invite_text = texts.t("REFERRAL_INVITE_TEXT", "🔥 Лови 3 дня бесплатного VPN!\n{link}").format(link=referral_link)
 
     await edit_or_answer_photo(
@@ -2062,6 +2076,7 @@ async def handle_referral(callback: types.CallbackQuery, db_user: User, db: Asyn
             invite_text,
             language=db_user.language,
             show_rewards_shop=shop_enabled,
+            constructor_url=constructor_url,
         ),
         photo_path=(
             os.path.join("images", "ref.webp")

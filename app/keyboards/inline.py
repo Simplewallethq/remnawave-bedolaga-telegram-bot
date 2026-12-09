@@ -4256,9 +4256,13 @@ def get_referral_keyboard(
     invite_text: str = "",
     language: str = DEFAULT_LANGUAGE,
     show_rewards_shop: bool = False,
+    constructor_url: Optional[str] = None,
 ) -> InlineKeyboardMarkup:
     """
     Экран 10: Пригласить друзей
+
+    constructor_url — кнопка в бот-конструктор над «Магазином наград»
+    (продвижение конструктора в Leto).
     """
     texts = get_texts(language)
     url = f"tg://msg_url?url={quote(referral_link, safe='')}"
@@ -4272,6 +4276,15 @@ def get_referral_keyboard(
             copy_text=CopyTextButton(text=referral_link),
         )],
     ]
+    if constructor_url:
+        from app.services.constructor_promo_service import owner_percent
+
+        rows.append([InlineKeyboardButton(
+            text=texts.t("CONSTRUCTOR_PROMO_REFERRAL_BUTTON", "🚀 Свой VPN-бот — {percent}%").format(
+                percent=owner_percent()
+            ),
+            url=constructor_url,
+        )])
     if show_rewards_shop:
         rows.append([InlineKeyboardButton(text=texts.t("RAYS_SHOP_BUTTON", "🎁 Магазин наград"), callback_data="rays_shop")])
     rows.append([InlineKeyboardButton(text=texts.t("REFERRAL_TO_PROFILE_BUTTON", "👤 В Профиль"), callback_data="profile")])
