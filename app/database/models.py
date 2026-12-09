@@ -1039,6 +1039,8 @@ class User(Base):
     trial_offer_variant = Column(String(16), nullable=True, index=True)
     # Когда неоплатившему гейт выдали обычный бесплатный триал (фоллбэк A/B).
     paid_trial_fallback_at = Column(DateTime, nullable=True)
+    # A/B «год вместо месяца»: control / year_screen, NULL — вне теста.
+    year_upsell_variant = Column(String(16), nullable=True, index=True)
     last_remnawave_sync = Column(DateTime, nullable=True)
     trojan_password = Column(String(255), nullable=True)
     vless_uuid = Column(String(255), nullable=True)
@@ -2358,6 +2360,33 @@ class SubscriptionEvent(Base):
     user = relationship("User", backref="subscription_events")
     subscription = relationship("Subscription", backref="subscription_events")
     transaction = relationship("Transaction", backref="subscription_events")
+
+
+class YearUpsellEvent(Base):
+    """A/B «год вместо месяца»: показ экрана, выбор на нём и покупка года с него.
+
+    action: shown / year / month / back / purchase. У purchase заполнен
+    transaction_id — это пометка, что покупка года сделана с этого экрана.
+    """
+
+    __tablename__ = "year_upsell_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    variant = Column(String(16), nullable=True)
+    action = Column(String(16), nullable=False)
+    plan_code = Column(String(32), nullable=False)
+    month_price_kopeks = Column(Integer, nullable=True)
+    year_price_kopeks = Column(Integer, nullable=True)
+    full_year_price_kopeks = Column(Integer, nullable=True)
+    transaction_id = Column(
+        Integer, ForeignKey("transactions.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    created_at = Column(DateTime, nullable=False, default=func.now())
+
+    __table_args__ = (
+        Index("ix_year_upsell_events_action_created", "action", "created_at"),
+    )
 
 
 class DiscountOffer(Base):

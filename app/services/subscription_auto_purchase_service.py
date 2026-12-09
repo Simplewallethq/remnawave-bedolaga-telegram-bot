@@ -25,6 +25,7 @@ from app.services.cold_solo_offer_service import cold_solo_offer_service
 from app.services.hot_invoice_offer_service import hot_invoice_offer_service
 from app.services.expired_subscription_offer_service import expired_subscription_offer_service
 from app.services.legacy_pro_offer_service import legacy_pro_offer_service
+from app.services import year_upsell_service
 from app.services.subscription_checkout_service import clear_subscription_checkout_draft
 from app.services.subscription_purchase_service import (
     PurchaseOptionsContext,
@@ -819,6 +820,22 @@ async def _auto_tariff_purchase(
             )
             return False
 
+    elif offer_type == year_upsell_service.OFFER_TYPE:
+        # Год с экрана «год вместо месяца»: цена — та, что была на экране.
+        expected_price = _safe_int(cart_data.get("price_override_kopeks"))
+        fixed_offer_price = year_upsell_service.year_offer_price(user, plan.code)
+        if (
+            tariff_op != "purchase"
+            or period_days != year_upsell_service.YEAR_PERIOD_DAYS
+            or fixed_offer_price is None
+            or expected_price != fixed_offer_price
+        ):
+            logger.info(
+                "🔁 Автопокупка тарифа: цена года с экрана недействительна для пользователя %s",
+                user.telegram_id,
+            )
+            return False
+
     elif offer_type == expired_subscription_offer_service.NOTIFICATION_TYPE:
         base_offer_price = await get_plan_price(
             db,
@@ -983,6 +1000,10 @@ async def _auto_tariff_purchase(
                     period_days=period_days,
                     base_price_kopeks=int(base_price or price),
                     price_kopeks=price,
+                )
+            elif offer_type == year_upsell_service.OFFER_TYPE:
+                await year_upsell_service.record_purchase(
+                    db, user, plan.code, price_kopeks=price, transaction_id=transaction.id,
                 )
             else:
                 await cold_solo_offer_service.mark_claimed_after_purchase(db, fixed_offer)
@@ -1223,6 +1244,11 @@ async def _auto_tariff_purchase_from_snapshot(
                 offer_id, error,
             )
 
+    if snapshot.get("year_upsell"):
+        await year_upsell_service.record_purchase(
+            db, user, plan.code, price_kopeks=price, transaction_id=transaction.id,
+        )
+
     await record_subscription_purchase_event(
         db,
         user_id=user.id,
@@ -1267,7 +1293,7 @@ async def _auto_tariff_purchase_from_snapshot(
 
 
 _INVOICE_SELECTION_KEYS = ("cart_mode", "tariff_op", "plan_id", "period_days")
-_CART_OFFER_KEYS = ("offer_type", "offer_id", "price_override_kopeks")
+_CART_OFFER_KEYS = ("offer_type", "offer_id", "price_override_kopeks", "year_upsell")
 
 
 def _cart_from_paid_invoice(cart_data: dict, snapshot: dict) -> dict:
@@ -1296,6 +1322,19 @@ def _cart_from_paid_invoice(cart_data: dict, snapshot: dict) -> dict:
             cart_data.pop(key, None)
         cart_data.pop("plan_code", None)
         cart_data.update(selection)
+    if "year_upsell" in snapshot and bool(snapshot.get("year_upsell")) != bool(cart_data.get("year_upsell")):
+        # Тот же тариф и срок со скидкой «год вместо месяца» и без неё: цена —
+        # как в оплаченном счёте, а не в последней корзине.
+        for key in _CART_OFFER_KEYS:
+            cart_data.pop(key, None)
+        if snapshot.get("year_upsell") and snapshot.get("price_override_kopeks"):
+            cart_data.update(
+                {
+                    "offer_type": year_upsell_service.OFFER_TYPE,
+                    "price_override_kopeks": snapshot.get("price_override_kopeks"),
+                    "year_upsell": True,
+                }
+            )
     return cart_data
 
 

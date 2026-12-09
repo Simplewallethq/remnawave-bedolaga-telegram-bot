@@ -159,6 +159,7 @@ async def build_invoice_checkout_snapshot(
         "base_price_kopeks": int(partial.get("base_price_kopeks") or final_price),
         "offer_type": cart_data.get("offer_type"),
         "offer_id": cart_data.get("offer_id"),
+        "year_upsell": bool(cart_data.get("year_upsell")),
         "final_price_kopeks": final_price,
         "balance_planned_kopeks": int(partial.get("balance_planned_kopeks") or 0),
         "shortfall_kopeks": int(partial.get("shortfall_kopeks") or 0),
@@ -184,6 +185,12 @@ def _composition_snapshot(
         "dedicated_ip": bool(is_ip_cart or cart_data.get("dedicated_ip")),
         "dedicated_ip_kopeks": int(
             (cart_data.get("total_price") if is_ip_cart else cart_data.get("dedicated_ip_kopeks")) or 0
+        ),
+        # Цена года с экрана «год вместо месяца»: тот же тариф и срок бывают по
+        # двум ценам, оплаченный счёт должен купиться по своей.
+        "year_upsell": bool(cart_data.get("year_upsell")),
+        "price_override_kopeks": (
+            cart_data.get("price_override_kopeks") if cart_data.get("year_upsell") else None
         ),
         "invoice_amount_kopeks": int(invoice_amount_kopeks),
         "issued_at": datetime.utcnow().isoformat(),

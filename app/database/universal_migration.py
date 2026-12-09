@@ -2024,6 +2024,74 @@ async def add_dedicated_ip_columns() -> bool:
         return False
 
 
+async def add_year_upsell_schema() -> bool:
+    """A/B «год вместо месяца»: users.year_upsell_variant и журнал year_upsell_events.
+
+    Таблицу обычно создаёт create_all раньше — здесь идемпотентный фолбэк.
+    """
+    try:
+        db_type = await get_database_type()
+
+        if await check_column_exists('users', 'year_upsell_variant'):
+            logger.info("ℹ️ Колонка users.year_upsell_variant уже существует")
+        else:
+            async with engine.begin() as conn:
+                await conn.execute(text(
+                    "ALTER TABLE users ADD COLUMN year_upsell_variant VARCHAR(16) NULL"
+                ))
+            logger.info("✅ Колонка users.year_upsell_variant добавлена")
+
+        if not await check_index_exists('users', 'ix_users_year_upsell_variant'):
+            async with engine.begin() as conn:
+                await conn.execute(text(
+                    "CREATE INDEX ix_users_year_upsell_variant ON users (year_upsell_variant)"
+                ))
+            logger.info("✅ Индекс ix_users_year_upsell_variant создан")
+
+        if await check_table_exists('year_upsell_events'):
+            logger.info("ℹ️ Таблица year_upsell_events уже существует")
+            return True
+
+        if db_type == 'sqlite':
+            id_column = "id INTEGER PRIMARY KEY AUTOINCREMENT"
+            now_default = "CURRENT_TIMESTAMP"
+        elif db_type == 'postgresql':
+            id_column = "id SERIAL PRIMARY KEY"
+            now_default = "NOW()"
+        else:
+            id_column = "id INT AUTO_INCREMENT PRIMARY KEY"
+            now_default = "CURRENT_TIMESTAMP"
+
+        statements = [
+            f"""
+            CREATE TABLE year_upsell_events (
+                {id_column},
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                variant VARCHAR(16) NULL,
+                action VARCHAR(16) NOT NULL,
+                plan_code VARCHAR(32) NOT NULL,
+                month_price_kopeks INTEGER NULL,
+                year_price_kopeks INTEGER NULL,
+                full_year_price_kopeks INTEGER NULL,
+                transaction_id INTEGER NULL REFERENCES transactions(id) ON DELETE SET NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT {now_default}
+            )
+            """,
+            "CREATE INDEX ix_year_upsell_events_id ON year_upsell_events (id)",
+            "CREATE INDEX ix_year_upsell_events_user_id ON year_upsell_events (user_id)",
+            "CREATE INDEX ix_year_upsell_events_transaction_id ON year_upsell_events (transaction_id)",
+            "CREATE INDEX ix_year_upsell_events_action_created ON year_upsell_events (action, created_at)",
+        ]
+        async with engine.begin() as conn:
+            for statement in statements:
+                await conn.execute(text(statement))
+        logger.info("✅ Таблица year_upsell_events создана")
+        return True
+    except Exception as error:
+        logger.error(f"Ошибка схемы A/B «год вместо месяца»: {error}")
+        return False
+
+
 async def add_trial_paid_offer_columns() -> bool:
     """Колонки A/B «доступ за 1 ₽ вместо триала».
 
@@ -9478,6 +9546,12 @@ async def run_universal_migration():
         else:
             logger.warning("⚠️ Проблемы с колонками A/B платного триала")
 
+        logger.info("=== СХЕМА A/B «ГОД ВМЕСТО МЕСЯЦА» (YEAR_UPSELL_VARIANT, YEAR_UPSELL_EVENTS) ===")
+        if await add_year_upsell_schema():
+            logger.info("✅ Схема A/B «год вместо месяца» готова")
+        else:
+            logger.warning("⚠️ Проблемы со схемой A/B «год вместо месяца»")
+
         logger.info("=== СОЗДАНИЕ ТАБЛИЦЫ AD_CAMPAIGN_VISITS ===")
         ad_visits_ready = await create_ad_campaign_visits_table()
         if ad_visits_ready:
@@ -9629,6 +9703,8 @@ async def check_migration_status():
             "users_promo_offer_discount_expires_column": False,
             "users_tariff_pricing_cohort_override_column": False,
             "users_trial_offer_variant_column": False,
+            "users_year_upsell_variant_column": False,
+            "year_upsell_events_table": False,
             "subscriptions_is_paid_trial_column": False,
             "users_referral_commission_percent_column": False,
             "subscription_crypto_link_column": False,
@@ -9730,6 +9806,8 @@ async def check_migration_status():
         status["users_promo_offer_discount_expires_column"] = await check_column_exists('users', 'promo_offer_discount_expires_at')
         status["users_tariff_pricing_cohort_override_column"] = await check_column_exists('users', 'tariff_pricing_cohort_override')
         status["users_trial_offer_variant_column"] = await check_column_exists('users', 'trial_offer_variant')
+        status["users_year_upsell_variant_column"] = await check_column_exists('users', 'year_upsell_variant')
+        status["year_upsell_events_table"] = await check_table_exists('year_upsell_events')
         status["subscriptions_is_paid_trial_column"] = await check_column_exists('subscriptions', 'is_paid_trial')
         status["users_referral_commission_percent_column"] = await check_column_exists('users', 'referral_commission_percent')
         status["subscription_crypto_link_column"] = await check_column_exists('subscriptions', 'subscription_crypto_link')
@@ -9814,6 +9892,8 @@ async def check_migration_status():
             "users_promo_offer_discount_expires_column": "Колонка срока действия промо-скидки у пользователей",
             "users_tariff_pricing_cohort_override_column": "Колонка переопределения тарифной когорты у пользователей",
             "users_trial_offer_variant_column": "Колонка варианта A/B платного триала у пользователей",
+            "users_year_upsell_variant_column": "Колонка группы A/B «год вместо месяца» у пользователей",
+            "year_upsell_events_table": "Журнал A/B «год вместо месяца»",
             "subscriptions_is_paid_trial_column": "Колонка is_paid_trial в subscriptions",
             "users_referral_commission_percent_column": "Колонка процента реферальной комиссии у пользователей",
             "subscription_crypto_link_column": "Колонка subscription_crypto_link в subscriptions",

@@ -55,6 +55,7 @@ from app.database.crud.partner_link import (
 )
 from app.services.partner_link_service import decode_and_verify_partner_token
 from app.services.trial_paid_offer_service import trial_paid_offer_service
+from app.services import year_upsell_service
 from app.services.price_scheme_service import trial_days_for_user
 from app.handlers.subscription.paid_trial_offer import render_paid_trial_offer
 from app.services.trial_activation_service import (
@@ -2059,11 +2060,15 @@ async def complete_registration_from_callback(
             referral_code=referral_code,
             bot_id=callback.bot.id if callback.bot else None,
         )
-        if trial_paid_offer_service.assign_variant(user) is not None:
+        # Группы A/B (платный триал, «год вместо месяца») назначаются один раз
+        # при регистрации в боте и дальше не меняются.
+        trial_variant = trial_paid_offer_service.assign_variant(user)
+        year_upsell_variant = year_upsell_service.assign_variant(user)
+        if trial_variant is not None or year_upsell_variant is not None:
             try:
                 await db.commit()
             except Exception as variant_error:
-                logger.error("Не удалось сохранить вариант A/B платного триала: %s", variant_error)
+                logger.error("Не удалось сохранить группы A/B: %s", variant_error)
                 await db.rollback()
         await db.refresh(user, ['subscription'])
     else:
@@ -2374,13 +2379,15 @@ async def complete_registration(
             referral_code=referral_code,
             bot_id=message.bot.id if message.bot else None,
         )
-        # A/B «доступ за 1 ₽ вместо триала»: вариант назначается один раз при
-        # регистрации в боте и дальше не меняется.
-        if trial_paid_offer_service.assign_variant(user) is not None:
+        # Группы A/B (платный триал, «год вместо месяца») назначаются один раз
+        # при регистрации в боте и дальше не меняются.
+        trial_variant = trial_paid_offer_service.assign_variant(user)
+        year_upsell_variant = year_upsell_service.assign_variant(user)
+        if trial_variant is not None or year_upsell_variant is not None:
             try:
                 await db.commit()
             except Exception as variant_error:
-                logger.error("Не удалось сохранить вариант A/B платного триала: %s", variant_error)
+                logger.error("Не удалось сохранить группы A/B: %s", variant_error)
                 await db.rollback()
         await db.refresh(user, ['subscription'])
     else:
@@ -2777,11 +2784,15 @@ async def required_sub_channel_check(
                         referral_code=referral_code,
                         bot_id=query.bot.id if query.bot else None,
                     )
-                    if trial_paid_offer_service.assign_variant(user) is not None:
+                    # Группы A/B (платный триал, «год вместо месяца») назначаются один раз
+                    # при регистрации в боте и дальше не меняются.
+                    trial_variant = trial_paid_offer_service.assign_variant(user)
+                    year_upsell_variant = year_upsell_service.assign_variant(user)
+                    if trial_variant is not None or year_upsell_variant is not None:
                         try:
                             await db.commit()
                         except Exception as variant_error:
-                            logger.error("Не удалось сохранить вариант A/B платного триала: %s", variant_error)
+                            logger.error("Не удалось сохранить группы A/B: %s", variant_error)
                             await db.rollback()
 
                     await bot.send_message(

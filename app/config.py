@@ -127,6 +127,13 @@ class Settings(BaseSettings):
     TRIAL_PAID_OFFER_RECURRING_HOURS_BEFORE: int = 1
     TRIAL_PAID_OFFER_FALLBACK_TRIAL_MINUTES: int = 0
     TRIAL_PAID_OFFER_FALLBACK_MAX_AGE_HOURS: int = 24
+    # A/B «год вместо месяца» (только Telegram-бот). Новый пользователь с
+    # вероятностью YEAR_UPSELL_PERCENT попадает в группу year_screen: при
+    # нажатии «1 мес» вместо счёта ему предлагают год со скидкой
+    # (year_upsell_service.YEAR_PRICES_KOPEKS). Выключение прячет экран всем и
+    # перестаёт делить новых; уже выставленные счета на год оплачиваются по скидке.
+    YEAR_UPSELL_ENABLED: bool = True
+    YEAR_UPSELL_PERCENT: int = 50
     DEFAULT_TRAFFIC_LIMIT_GB: int = 100
     DEFAULT_DEVICE_LIMIT: int = 1
     DEFAULT_TRAFFIC_RESET_STRATEGY: str = "MONTH"
@@ -1652,6 +1659,12 @@ class Settings(BaseSettings):
     def get_trial_paid_offer_fallback_trial_minutes(self) -> int:
         """0 — неоплатившим ничего не выдаём; N>0 — через N минут даём обычный триал."""
         return self._int_or_default(self.TRIAL_PAID_OFFER_FALLBACK_TRIAL_MINUTES, 0, minimum=0)
+
+    def is_year_upsell_enabled(self) -> bool:
+        return bool(self.YEAR_UPSELL_ENABLED)
+
+    def get_year_upsell_percent(self) -> int:
+        return self._int_or_default(self.YEAR_UPSELL_PERCENT, 50, minimum=0, maximum=100)
 
     def get_trial_paid_offer_fallback_max_age_hours(self) -> int:
         """Старше скольких часов регистрации фолбэк-триал уже не выдаём (защита от

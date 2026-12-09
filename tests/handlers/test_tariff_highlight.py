@@ -51,30 +51,9 @@ def test_tariff_buttons_put_highlighted_plus_first():
     assert [(row[0].text, row[0].callback_data) for row in rows] == [
         ("Выбрать Plus · ⭐️ хит", "tariff_select:plus"),
         ("Выбрать Pro", "tariff_select:pro"),
-        ("Выбрать Solo", "tariff_solo_upsell"),
+        ("Выбрать Solo", "tariff_select:solo"),
     ]
     assert [row[0].style for row in rows] == [ButtonStyle.SUCCESS, None, None]
-
-
-def test_solo_skips_upsell_with_active_plan():
-    keyboard = inline.get_tariffs_keyboard(
-        _plans_from_db_order(),
-        language="ru",
-        current_plan_id=4,
-        current_plan_label="✅ Текущий: Pro",
-    )
-
-    assert keyboard.inline_keyboard[2][0].callback_data == "tariff_select:solo"
-
-
-def test_solo_upsell_puts_plus_above_solo():
-    keyboard = inline.get_solo_upsell_keyboard(language="ru")
-
-    assert [(row[0].text, row[0].callback_data) for row in keyboard.inline_keyboard] == [
-        ("Выбрать Plus", "tariff_select:plus"),
-        ("Выбрать Solo", "tariff_select:solo"),
-        ("⬅️ Назад", "subscription_tariffs"),
-    ]
 
 
 def test_current_plan_keeps_its_label_but_stays_in_place():
@@ -92,7 +71,7 @@ def test_current_plan_keeps_its_label_but_stays_in_place():
     ]
 
 
-def test_period_buttons_put_highlighted_three_months_first():
+def test_period_buttons_put_highlighted_year_first():
     prices = {30: 29000, 90: 69000, 360: 199000, 720: 299000}
 
     for keyboard in (
@@ -102,8 +81,8 @@ def test_period_buttons_put_highlighted_three_months_first():
         rows = keyboard.inline_keyboard[:-1]
         periods = [int(row[0].callback_data.rsplit(":", 1)[1]) for row in rows]
 
-        assert periods == [90, 30, 360, 720]
-        assert rows[0][0].text.startswith("3 мес — 690₽")
+        assert periods == [360, 90, 30, 720]
+        assert rows[0][0].text.startswith("1 год — 1990₽")
         assert rows[0][0].text.endswith(" · ⭐️ хит")
         assert [row[0].style for row in rows] == [ButtonStyle.SUCCESS, None, None, None]
         assert "хит" not in "".join(row[0].text for row in rows[1:])

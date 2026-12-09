@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from typing import Optional, Tuple
 
 from aiogram import Bot, Dispatcher, F, types
+from aiogram.enums import ButtonStyle
 from aiogram.fsm.context import FSMContext
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,7 +30,6 @@ from app.handlers.subscription.notifications import (
 )
 from app.keyboards.inline import (
     get_payment_methods_keyboard,
-    get_solo_upsell_keyboard,
     get_renew_periods_keyboard,
     get_tariff_periods_keyboard,
     get_tariff_upgrade_keyboard,
@@ -51,6 +51,7 @@ from app.services.plan_pricing_service import (
     select_prices_for_cohort,
 )
 from app.services import cyber_monday_service
+from app.services import year_upsell_service
 from app.services.cold_solo_offer_service import cold_solo_offer_service
 from app.services.hot_invoice_offer_service import hot_invoice_offer_service
 from app.services.expired_subscription_offer_service import expired_subscription_offer_service
@@ -156,6 +157,7 @@ async def _save_tariff_intent_cart(
     offer_type: Optional[str] = None,
     base_price_kopeks: Optional[int] = None,
     dedicated_ip_kopeks: Optional[int] = None,
+    year_upsell: bool = False,
 ) -> None:
     """Persist an intent cart so the tariff purchase auto-completes after a balance top-up.
 
@@ -188,6 +190,15 @@ async def _save_tariff_intent_cart(
                 "offer_id": offer_id,
                 "offer_type": offer_type or cold_solo_offer_service.NOTIFICATION_TYPE,
                 "price_override_kopeks": price_override_kopeks,
+            }
+        )
+    if year_upsell and price_override_kopeks is not None:
+        # Год с экрана «год вместо месяца»: цена держится только этим флагом.
+        cart_data.update(
+            {
+                "offer_type": year_upsell_service.OFFER_TYPE,
+                "price_override_kopeks": price_override_kopeks,
+                "year_upsell": True,
             }
         )
     if tariff_op == "purchase":
@@ -547,27 +558,197 @@ async def show_solo_upsell(
     db_user: User,
     db: AsyncSession,
 ):
-    """Solo со страницы тарифов: перед выбором периода предлагаем сразу Plus."""
-    plus = await get_plan_by_code(db, "plus")
-    if await _resolve_active_subscription(db_user) or not plus or not plus.is_active:
-        # Апселл только для покупки с нуля — иначе обычный путь Solo.
-        solo_callback = callback.model_copy(update={"data": "tariff_select:solo"})
-        await show_tariff_periods(solo_callback, db_user, db)
-        return
+    """Экрана «Бери Plus сразу» больше нет: кнопка из старых сообщений ведёт
+    сразу к периодам Solo."""
+    solo_callback = callback.model_copy(update={"data": "tariff_select:solo"})
+    await show_tariff_periods(solo_callback, db_user, db)
+
+
+def _purchase_callback_data(plan_code: str, period_days: int, *, year_upsell: bool = False) -> str:
+    """tariff_buy для кнопок вне списка периодов: «1 мес» с тегом «месяц
+    подтверждён» не открывает экран «год вместо месяца» повторно."""
+    if year_upsell:
+        return f"tariff_buy:{plan_code}:{period_days}:{year_upsell_service.CALLBACK_TAG}"
+    if period_days == year_upsell_service.MONTH_PERIOD_DAYS:
+        return f"tariff_buy:{plan_code}:{period_days}:{year_upsell_service.MONTH_CONFIRMED_TAG}"
+    return f"tariff_buy:{plan_code}:{period_days}"
+
+
+async def _year_upsell_screen_prices(
+    db: AsyncSession,
+    db_user: User,
+    plan_code: str,
+) -> Optional[tuple]:
+    """(plan, month_price, year_price, full_year_price) для экрана или None —
+    тогда экран не показываем и «1 мес» ведёт к счёту как раньше."""
+    if not year_upsell_service.screen_enabled_for(db_user, plan_code):
+        return None
+    # Только покупка с нуля — как было у «Бери Plus сразу».
+    if await _resolve_active_subscription(db_user):
+        return None
+    plan = await get_plan_by_code(db, plan_code)
+    if not plan or not plan.is_active:
+        return None
+    month = await _resolve_tariff_purchase_price(
+        db, db_user, plan, year_upsell_service.MONTH_PERIOD_DAYS
+    )
+    year = await _resolve_tariff_purchase_price(
+        db, db_user, plan, year_upsell_service.YEAR_PERIOD_DAYS
+    )
+    if month is None or year is None:
+        return None
+    year_price = year_upsell_service.year_price_kopeks(plan.code)
+    full_year_price = year[1]
+    # Год в списке и так не дороже (персональная скидка) — экран бессмыслен.
+    if year_price is None or year_price >= full_year_price:
+        return None
+    return plan, month[1], year_price, full_year_price
+
+
+async def handle_tariff_buy(
+    callback: types.CallbackQuery,
+    db_user: User,
+    db: AsyncSession,
+    state: FSMContext,
+):
+    """tariff_buy:{plan}:{days}[:tag]. «1 мес» из списка периодов у группы
+    year_screen открывает экран «год вместо месяца» вместо счёта."""
+    parts = (callback.data or "").split(":")
+    if len(parts) == 3 and parts[2] == str(year_upsell_service.MONTH_PERIOD_DAYS):
+        if await show_year_upsell(callback, db_user, db, parts[1]):
+            return
+    await start_tariff_purchase(callback, db_user, db, state)
+
+
+async def show_year_upsell(
+    callback: types.CallbackQuery,
+    db_user: User,
+    db: AsyncSession,
+    plan_code: str,
+) -> bool:
+    """Экран «год вместо месяца». False — не показан (не та группа, есть
+    подписка, нет цен), вызывающий продолжает обычный путь."""
+    resolved = await _year_upsell_screen_prices(db, db_user, plan_code)
+    if resolved is None:
+        return False
+    plan, month_price, year_price, full_year_price = resolved
 
     texts = get_texts(db_user.language)
+    fmt = year_upsell_service.format_rub
     message_text = texts.t(
-        "TARIFF_SOLO_UPSELL_TEXT",
-        "Через день захочешь второе устройство? Бери Plus сразу",
+        "YEAR_UPSELL_TEXT",
+        "Год {name} за {year} ₽ вместо {full_year}. Это {per_month} ₽ в месяц вместо {month}",
+    ).format(
+        name=plan.display_name,
+        year=fmt(year_price),
+        full_year=fmt(full_year_price),
+        per_month=year_upsell_service.per_month_rub(year_price),
+        month=fmt(month_price),
     )
+    keyboard = types.InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                types.InlineKeyboardButton(
+                    text=texts.t("YEAR_UPSELL_TAKE_YEAR", "Взять год за {year} ₽").format(
+                        year=fmt(year_price)
+                    ),
+                    callback_data=f"yu:year:{plan.code}",
+                    style=ButtonStyle.SUCCESS,
+                )
+            ],
+            [
+                types.InlineKeyboardButton(
+                    text=texts.t("YEAR_UPSELL_KEEP_MONTH", "Оставить 1 месяц — {month} ₽").format(
+                        month=fmt(month_price)
+                    ),
+                    callback_data=f"yu:month:{plan.code}",
+                )
+            ],
+            [
+                types.InlineKeyboardButton(
+                    text=texts.t("TARIFFS_BACK", "⬅️ Назад"),
+                    callback_data=f"yu:back:{plan.code}",
+                )
+            ],
+        ]
+    )
+
     image_path = os.path.join("images", "plans.webp")
     await edit_or_answer_photo(
         callback,
         message_text,
-        get_solo_upsell_keyboard(db_user.language),
+        keyboard,
         photo_path=image_path if os.path.exists(image_path) else None,
     )
     await callback.answer()
+    await year_upsell_service.log_event(
+        db,
+        db_user,
+        year_upsell_service.ACTION_SHOWN,
+        plan.code,
+        month_price_kopeks=month_price,
+        year_price_kopeks=year_price,
+        full_year_price_kopeks=full_year_price,
+    )
+    return True
+
+
+async def handle_year_upsell_choice(
+    callback: types.CallbackQuery,
+    db_user: User,
+    db: AsyncSession,
+    state: FSMContext,
+):
+    """yu:{year|month|back}:{plan} — выбор на экране «год вместо месяца»."""
+    parts = (callback.data or "").split(":")
+    if len(parts) != 3 or year_upsell_service.year_price_kopeks(parts[2]) is None:
+        await callback.answer("bad_callback", show_alert=False)
+        return
+    choice, plan_code = parts[1], parts[2]
+
+    # Экран из старого сообщения, а тест уже выключен или появилась подписка:
+    # скидку не даём и событие не пишем — ведём к обычному списку периодов.
+    if await _year_upsell_screen_prices(db, db_user, plan_code) is None:
+        next_callback = callback.model_copy(update={"data": f"tariff_select:{plan_code}"})
+        await show_tariff_periods(next_callback, db_user, db)
+        return
+
+    if choice == "year":
+        await year_upsell_service.log_event(
+            db,
+            db_user,
+            year_upsell_service.ACTION_YEAR,
+            plan_code,
+            year_price_kopeks=year_upsell_service.year_offer_price(db_user, plan_code),
+        )
+        next_callback = callback.model_copy(
+            update={
+                "data": _purchase_callback_data(
+                    plan_code, year_upsell_service.YEAR_PERIOD_DAYS, year_upsell=True
+                )
+            }
+        )
+        await start_tariff_purchase(next_callback, db_user, db, state)
+        return
+    if choice == "month":
+        await year_upsell_service.log_event(
+            db, db_user, year_upsell_service.ACTION_MONTH, plan_code
+        )
+        next_callback = callback.model_copy(
+            update={
+                "data": _purchase_callback_data(plan_code, year_upsell_service.MONTH_PERIOD_DAYS)
+            }
+        )
+        await start_tariff_purchase(next_callback, db_user, db, state)
+        return
+    if choice == "back":
+        await year_upsell_service.log_event(
+            db, db_user, year_upsell_service.ACTION_BACK, plan_code
+        )
+        next_callback = callback.model_copy(update={"data": f"tariff_select:{plan_code}"})
+        await show_tariff_periods(next_callback, db_user, db)
+        return
+    await callback.answer("bad_callback", show_alert=False)
 
 
 async def show_tariff_periods(
@@ -1200,10 +1381,14 @@ async def start_tariff_purchase(
     *,
     pay_from_balance: bool = False,
 ):
-    """Step 3 — user picked plan+period; create subscription for users without one."""
+    """Step 3 — user picked plan+period; create subscription for users without one.
+
+    callback: tariff_buy:{plan}:{days}[:tag]; tag `yu` — год с экрана «год вместо
+    месяца» по его цене, `m` — месяц уже подтверждён (экран не показываем).
+    """
     texts = get_texts(db_user.language)
     parts = callback.data.split(":")
-    if len(parts) != 3:
+    if len(parts) not in (3, 4):
         await callback.answer("bad_callback", show_alert=False)
         return
     plan_code, period_str = parts[1], parts[2]
@@ -1215,6 +1400,11 @@ async def start_tariff_purchase(
     if period_days not in SUPPORTED_PERIOD_DAYS:
         await callback.answer("bad_period", show_alert=False)
         return
+    year_upsell = (
+        len(parts) == 4
+        and parts[3] == year_upsell_service.CALLBACK_TAG
+        and period_days == year_upsell_service.YEAR_PERIOD_DAYS
+    )
 
     plan = await get_plan_by_code(db, plan_code)
     if not plan or not plan.is_active:
@@ -1232,6 +1422,14 @@ async def start_tariff_purchase(
         )
         return
     base_price_kopeks, price_kopeks, offer_price, offer, offer_type = resolved
+    if year_upsell:
+        upsell_price = year_upsell_service.year_offer_price(db_user, plan.code)
+        if upsell_price is not None and upsell_price < price_kopeks:
+            price_kopeks = offer_price = upsell_price
+            offer, offer_type = None, year_upsell_service.OFFER_TYPE
+        else:
+            year_upsell = False
+    tag = f":{year_upsell_service.CALLBACK_TAG}" if year_upsell else ""
 
     active_sub = await _resolve_active_subscription(db_user)
     if active_sub and active_sub.plan_id == plan.id:
@@ -1259,7 +1457,7 @@ async def start_tariff_purchase(
         plan_code=plan.code,
         first_purchase=not getattr(db_user, "has_had_paid_subscription", False),
         paid_until=_expected_end_date(db_user, db_user.subscription, period_days, renew=False),
-        toggle_callback=f"dip_inv:purchase:{plan.code}:{period_days}",
+        toggle_callback=f"dip_inv:purchase:{plan.code}:{period_days}{tag}",
     )
     ip_kopeks = ip_addon["price_kopeks"] if ip_addon["selected"] else 0
     cart_ip_kopeks = ip_kopeks if ip_addon["available"] else None
@@ -1276,6 +1474,7 @@ async def start_tariff_purchase(
             offer_type=offer_type,
             base_price_kopeks=base_price_kopeks,
             dedicated_ip_kopeks=cart_ip_kopeks,
+            year_upsell=year_upsell,
         )
         await _start_tariff_platega_checkout(
             callback,
@@ -1283,7 +1482,7 @@ async def start_tariff_purchase(
             state,
             total_kopeks=price_kopeks + ip_kopeks,
             back_callback=f"tariff_select:{plan.code}",
-            balance_callback=f"tariff_balance:purchase:{plan.code}:{period_days}",
+            balance_callback=f"tariff_balance:purchase:{plan.code}:{period_days}{tag}",
             **({"dedicated_ip": ip_addon} if ip_addon["available"] else {}),
             **(
                 {"note": cyber_monday_service.CHECKOUT_NOTE}
@@ -1322,6 +1521,10 @@ async def start_tariff_purchase(
         base_price_kopeks=base_price_kopeks,
         price_kopeks=price_kopeks,
     )
+    if year_upsell:
+        await year_upsell_service.record_purchase(
+            db, db_user, plan.code, price_kopeks=price_kopeks, transaction_id=transaction.id,
+        )
 
     try:
         await send_purchase_notification(
@@ -1466,7 +1669,7 @@ async def show_tariff_partial_payment_methods(
     # покупочный обработчик (полная оплата с баланса / старый экран пополнения).
     if db_user.balance_kopeks <= 0 or db_user.balance_kopeks >= price_kopeks:
         purchase_callback = callback.model_copy(
-            update={"data": f"tariff_buy:{plan.code}:{period_days}"}
+            update={"data": _purchase_callback_data(plan.code, period_days)}
         )
         await start_tariff_purchase(purchase_callback, db_user, db, state)
         return
@@ -1491,7 +1694,7 @@ async def show_tariff_partial_payment_methods(
     keyboard = get_partial_payment_methods_keyboard(
         shortfall,
         db_user.language,
-        back_callback=f"tariff_buy:{plan.code}:{period_days}",
+        back_callback=_purchase_callback_data(plan.code, period_days),
     )
 
     message_text = texts.t(
@@ -1563,7 +1766,9 @@ async def show_tariff_saved_cart(
             [
                 types.InlineKeyboardButton(
                     text=texts.t("TARIFF_SAVED_CART_RESUME", "▶️ Продолжить оформление"),
-                    callback_data=f"tariff_buy:{plan.code}:{period_days}",
+                    callback_data=_purchase_callback_data(
+                        plan.code, period_days, year_upsell=bool(cart_data.get("year_upsell"))
+                    ),
                 )
             ],
             [
@@ -2232,9 +2437,10 @@ async def pay_tariff_from_balance(
         return
 
     operation = parts[1]
-    if operation == "purchase" and len(parts) == 4:
+    if operation == "purchase" and len(parts) in (4, 5):
+        # parts[4] — тег покупки (`yu` — год с экрана «год вместо месяца»).
         purchase_callback = callback.model_copy(
-            update={"data": f"tariff_buy:{parts[2]}:{parts[3]}"}
+            update={"data": ":".join(["tariff_buy", *parts[2:]])}
         )
         await start_tariff_purchase(
             purchase_callback, db_user, db, state, pay_from_balance=True
@@ -2337,11 +2543,11 @@ async def toggle_dedicated_ip_on_invoice(
     db: AsyncSession,
     state: FSMContext,
 ):
-    """dip_inv:{purchase|renew}:{plan}:{days} — переключить IP и пересоздать счёт."""
+    """dip_inv:{purchase|renew}:{plan}:{days}[:tag] — переключить IP и пересоздать счёт."""
     from app.services import dedicated_ip_service
 
     parts = (callback.data or "").split(":")
-    if len(parts) != 4 or parts[1] not in ("purchase", "renew"):
+    if len(parts) not in (4, 5) or parts[1] not in ("purchase", "renew"):
         await callback.answer("bad_callback", show_alert=False)
         return
     try:
@@ -2355,7 +2561,7 @@ async def toggle_dedicated_ip_on_invoice(
     await dedicated_ip_service.set_invoice_choice(db_user, not current)
 
     if parts[1] == "purchase":
-        next_callback = callback.model_copy(update={"data": f"tariff_buy:{parts[2]}:{parts[3]}"})
+        next_callback = callback.model_copy(update={"data": ":".join(["tariff_buy", *parts[2:]])})
         await start_tariff_purchase(next_callback, db_user, db, state)
     else:
         next_callback = callback.model_copy(update={"data": f"tariff_renew:{parts[2]}:{parts[3]}"})
@@ -2400,11 +2606,15 @@ def register_handlers(dp: Dispatcher):
         F.data == "tariff_solo_upsell",
     )
     dp.callback_query.register(
+        handle_year_upsell_choice,
+        F.data.startswith("yu:"),
+    )
+    dp.callback_query.register(
         show_tariff_periods,
         F.data.startswith("tariff_select:"),
     )
     dp.callback_query.register(
-        start_tariff_purchase,
+        handle_tariff_buy,
         F.data.startswith("tariff_buy:"),
     )
     dp.callback_query.register(
