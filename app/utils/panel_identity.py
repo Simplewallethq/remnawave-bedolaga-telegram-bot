@@ -78,21 +78,36 @@ async def resolve_panel_username(api: Any, user: Any) -> str:
 async def find_panel_user(api: Any, user: Any, username: str) -> Any:
     """Существующий панельный юзер аккаунта или None.
 
-    Старый аккаунт ищется по telegramId, затем по UUID и username. Аккаунт бота —
-    только по своему UUID: по telegramId и базовому имени в панели лежит другой
-    аккаунт того же человека, и его нельзя перезаписать.
+    Аккаунт бота — только по своему UUID: по telegramId и базовому имени в панели
+    лежит другой аккаунт того же человека, и его нельзя перезаписать.
+
+    Старый аккаунт — сначала по своему UUID, по telegramId — только если UUID нет
+    или юзер с ним пропал из панели. Под тем же telegramId лежат и аккаунты ботов
+    этого человека (`user_{tg}_2`…): взять первого попавшегося — значит продлить
+    чужой аккаунт вместо своего.
     """
     if is_scoped_account(user):
         if user.remnawave_uuid:
             return await api.get_user_by_uuid(user.remnawave_uuid)
         return None
 
-    if user.telegram_id:
-        existing_users = await api.get_user_by_telegram_id(user.telegram_id)
-        if existing_users:
-            return existing_users[0]
     if user.remnawave_uuid:
         remnawave_user = await api.get_user_by_uuid(user.remnawave_uuid)
         if remnawave_user is not None:
             return remnawave_user
+    if user.telegram_id:
+        existing_users = await api.get_user_by_telegram_id(user.telegram_id)
+        if existing_users:
+            return pick_legacy_panel_user(existing_users, username)
     return await api.get_user_by_username(username)
+
+
+def pick_legacy_panel_user(candidates: Any, username: str) -> Any:
+    """Юзер старого аккаунта среди панельных юзеров одного telegramId.
+
+    Базовое имя — его; иначе первый, как было раньше.
+    """
+    for candidate in candidates:
+        if getattr(candidate, "username", None) == username:
+            return candidate
+    return candidates[0]

@@ -232,6 +232,21 @@ async def test_scoped_account_never_takes_other_panel_user() -> None:
     assert (await find_panel_user(panel, legacy, f"user_{TG_ID}")).uuid == "u1"
 
 
+@pytest.mark.anyio
+async def test_legacy_account_prefers_own_uuid_over_bot_account() -> None:
+    # Панель отдаёт аккаунт бота первым — продление не должно уйти ему.
+    panel = _FakePanel([_panel_user(f"user_{TG_ID}_2", "u2"), _panel_user(f"user_{TG_ID}", "u1")])
+
+    legacy = _account(account_scope_bot_id=None, remnawave_uuid="u1")
+    assert (await find_panel_user(panel, legacy, f"user_{TG_ID}")).uuid == "u1"
+    assert panel.by_tg_calls == 0
+
+    # Без UUID (или UUID пропал из панели) — по telegramId, но своё базовое имя.
+    for stale in (None, "gone"):
+        legacy = _account(account_scope_bot_id=None, remnawave_uuid=stale)
+        assert (await find_panel_user(panel, legacy, f"user_{TG_ID}")).uuid == "u1"
+
+
 def test_panel_description_signs_bot_id(monkeypatch) -> None:
     monkeypatch.setattr(
         settings, "REMNAWAVE_USER_DESCRIPTION_TEMPLATE", "Bot user: {full_name} {username}", raising=False

@@ -10,8 +10,10 @@ from zoneinfo import ZoneInfo
 
 from app.config import settings
 from app.utils.panel_identity import (
+    base_panel_username,
     is_scoped_account,
     panel_description_for_user,
+    pick_legacy_panel_user,
     resolve_panel_username,
 )
 from app.external.remnawave_api import (
@@ -2233,7 +2235,9 @@ class RemnaWaveService:
                                 if not panel_uuid and not is_scoped_account(user):
                                     existing_users = await api.get_user_by_telegram_id(user.telegram_id)
                                     if existing_users:
-                                        panel_uuid = existing_users[0].uuid
+                                        panel_uuid = pick_legacy_panel_user(
+                                            existing_users, base_panel_username(user)
+                                        ).uuid
                                         logger.debug(f"Найден пользователь {user.telegram_id} в панели: {panel_uuid}")
 
                                 if panel_uuid:
