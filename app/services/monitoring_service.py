@@ -56,6 +56,7 @@ from app.database.models import (
 )
 from app.localization.texts import get_texts
 from app.services.notification_settings_service import NotificationSettingsService
+from app.services import renewal_autopay_service
 from app.services.payment_service import PaymentService
 from app.services.remnawave_service import RemnaWaveService
 from app.services.subscription_service import SubscriptionService
@@ -273,6 +274,10 @@ class MonitoringService:
                 self._paid_trial_fallback_task = asyncio.create_task(self._paid_trial_fallback_loop())
         except Exception as e:
             logger.error(f"Не удалось запустить цикл фолбэк-триалов A/B: {e}")
+        try:
+            renewal_autopay_service.start(self.bot)
+        except Exception as e:
+            logger.error(f"Не удалось запустить напоминания автоплатежа на продлении: {e}")
         
         while self.is_running:
             try:
@@ -291,6 +296,7 @@ class MonitoringService:
                 self._sla_task.cancel()
             if self._paid_trial_fallback_task and not self._paid_trial_fallback_task.done():
                 self._paid_trial_fallback_task.cancel()
+            renewal_autopay_service.stop()
         except Exception:
             pass
     
@@ -1282,6 +1288,11 @@ class MonitoringService:
 
                 autopay_key = f"autopay_{user.telegram_id}_{subscription.id}"
                 if autopay_key in self._notified_users:
+                    continue
+
+                if await renewal_autopay_service.has_active_autopay(db, user.id):
+                    # Продление спишет Platega по закреплённой цене; баланс не трогаем.
+                    skipped_count += 1
                     continue
 
                 is_tariff = not subscription.is_legacy

@@ -45,7 +45,7 @@ async def test_create_subscription_uses_documented_monthly_sbp_payload() -> None
         "/transaction/process",
         json_data={
             "paymentMethod": 6,
-            "paymentDetails": {"amount": 100, "currency": "RUB", "interval": 3},
+            "paymentDetails": {"amount": 100, "currency": "RUB", "interval": 3, "intervalCount": 1},
             "description": "Регулярное пополнение",
         },
     )

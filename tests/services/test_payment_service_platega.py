@@ -335,6 +335,7 @@ async def test_create_platega_subscription_reserves_active_slot(
         "currency": "RUB",
         "description": "Регулярное пополнение",
         "user_email": "463239844@t.me",
+        "interval_count": 1,
     }
 
 

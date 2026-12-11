@@ -19,6 +19,7 @@ from app.keyboards.inline import (
 )
 from app.localization.texts import get_texts
 from app.middlewares.payments_disabled import reject_payment_if_disabled
+from app.services import renewal_autopay_service
 from app.services.payment_service import PaymentService
 from app.states import BalanceStates
 from app.utils.decorators import error_handler
@@ -72,13 +73,29 @@ async def build_autopay_menu_text(
         elif onepayment_status["note"]:
             notes.append(onepayment_status["note"])
 
+    renewal_autopay = None
     if active is None and platega_subscription is not None:
-        active = {
-            "amount_kopeks": platega_subscription.amount_kopeks,
-            "period_label": texts.t("AUTOPAY_PERIOD_MONTH", "месяц"),
-            "next_charge_at": getattr(platega_subscription, "next_charge_at", None),
-            "lead_label": None,
-        }
+        is_renewal = (
+            getattr(platega_subscription, "purpose", None) == renewal_autopay_service.PURPOSE
+        )
+        if not is_renewal:
+            active = {
+                "amount_kopeks": platega_subscription.amount_kopeks,
+                "period_label": texts.t("AUTOPAY_PERIOD_MONTH", "месяц"),
+                "next_charge_at": getattr(platega_subscription, "next_charge_at", None),
+                "lead_label": None,
+            }
+        elif platega_subscription.status == renewal_autopay_service.STATUS_ACTIVE:
+            # Автоплатеж на продлении: сумма уже со скидкой и с IP, если он продлевается.
+            renewal_autopay = platega_subscription
+            active = {
+                "amount_kopeks": platega_subscription.amount_kopeks,
+                "period_label": renewal_autopay_service.period_phrase(
+                    texts, platega_subscription.period_days or 30
+                ),
+                "next_charge_at": getattr(platega_subscription, "next_charge_at", None),
+                "lead_label": None,
+            }
 
     user_subscription = getattr(db_user, "subscription", None)
     if (
@@ -121,7 +138,22 @@ async def build_autopay_menu_text(
                     date=format_local_datetime(active["next_charge_at"], "%d.%m.%Y %H:%M")
                 )
             )
-        breakdown = await resolve_renewal_charge(db, db_user)
+        breakdown = None if renewal_autopay is not None else await resolve_renewal_charge(db, db_user)
+        if renewal_autopay is not None and renewal_autopay.dedicated_ip_kopeks:
+            lines.append(
+                texts.t(
+                    "RENEWAL_AUTOPAY_MENU_IP_LINE",
+                    "В том числе выделенный IP: {amount}",
+                ).format(amount=settings.format_price(int(renewal_autopay.dedicated_ip_kopeks)))
+            )
+        if renewal_autopay is not None:
+            lines.append(
+                texts.t(
+                    "RENEWAL_AUTOPAY_MENU_NOTE",
+                    "Цена со скидкой закреплена. Сменишь тариф или срок — автоплатеж отключим "
+                    "и предложим подключить заново.",
+                )
+            )
         if breakdown and breakdown.get("dedicated_ip_kopeks"):
             # «Следующее списание 11.02.2027: 580 ₽ (Plus 290 ₽ + выделенный IP 290 ₽)»
             next_at = active.get("next_charge_at")
@@ -298,6 +330,15 @@ async def confirm_platega_autopay_cancellation(
     result = await PaymentService(callback.bot).cancel_platega_subscription(
         db, subscription_id=subscription_id, user_id=db_user.id
     )
+    if result and not result.get("already_cancelled"):
+        cancelled = result.get("subscription")
+        if getattr(cancelled, "purpose", None) == renewal_autopay_service.PURPOSE:
+            await renewal_autopay_service.log_event(
+                db_user,
+                renewal_autopay_service.ACTION_CANCELLED,
+                subscription=cancelled,
+                details={"by": "user"},
+            )
     if not result:
         await callback.answer(
             texts.t(

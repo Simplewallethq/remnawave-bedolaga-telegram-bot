@@ -485,6 +485,20 @@ class PlategaSubscription(Base):
     last_callback_payload = Column(JSON, nullable=True)
     cancelled_at = Column(DateTime, nullable=True)
 
+    # Автоплатеж на продлении тарифа (renewal_autopay_service). NULL — старое
+    # автопополнение баланса на сумму, которую человек ввёл сам.
+    purpose = Column(String(32), nullable=True)
+    plan_id = Column(Integer, nullable=True)
+    period_days = Column(Integer, nullable=True)
+    # Цена тарифа со скидкой автоплатежа и цена выделенного IP: в сумме = amount_kopeks.
+    tariff_price_kopeks = Column(Integer, nullable=True)
+    dedicated_ip_kopeks = Column(Integer, nullable=True)
+    # Разовая цена тарифа на момент подключения (для учёта скидки).
+    base_price_kopeks = Column(Integer, nullable=True)
+    # next_charge_at, для которого уже ушло напоминание за 3 дня / за день.
+    reminder_far_for = Column(DateTime, nullable=True)
+    reminder_near_for = Column(DateTime, nullable=True)
+
     created_at = Column(DateTime, default=func.now())
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
 
@@ -1041,6 +1055,8 @@ class User(Base):
     paid_trial_fallback_at = Column(DateTime, nullable=True)
     # A/B «год вместо месяца»: control / year_screen, NULL — вне теста.
     year_upsell_variant = Column(String(16), nullable=True, index=True)
+    # A/B «автоплатеж на продлении»: autopay / control, NULL — не попадал.
+    renewal_autopay_variant = Column(String(16), nullable=True, index=True)
     last_remnawave_sync = Column(DateTime, nullable=True)
     trojan_password = Column(String(255), nullable=True)
     vless_uuid = Column(String(255), nullable=True)
@@ -2386,6 +2402,38 @@ class YearUpsellEvent(Base):
 
     __table_args__ = (
         Index("ix_year_upsell_events_action_created", "action", "created_at"),
+    )
+
+
+class RenewalAutopayEvent(Base):
+    """A/B «автоплатеж Platega на продлении 1 и 3 месяцев» (Trello #159).
+
+    action: shown (счёт продления показан; variant — группа), click (нажал
+    «Автоплатеж»), link (ссылка на подключение выдана), link_error, connected
+    (первый платёж прошёл, тариф продлён), charge_ok (очередное списание),
+    charge_failed, connect_failed (первый платёж не прошёл), link_expired,
+    renew_failed (деньги списаны, продлить не вышло), cancelled (отключил сам
+    или банк), disabled (отключили мы: сменил тариф/срок/IP), reminder,
+    paid_once / paid_balance (продлил разово счётом / с баланса).
+    """
+
+    __tablename__ = "renewal_autopay_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    variant = Column(String(16), nullable=True)
+    action = Column(String(24), nullable=False)
+    plan_code = Column(String(32), nullable=True)
+    period_days = Column(Integer, nullable=True)
+    price_kopeks = Column(Integer, nullable=True)
+    autopay_price_kopeks = Column(Integer, nullable=True)
+    amount_kopeks = Column(Integer, nullable=True)
+    platega_subscription_id = Column(Integer, nullable=True, index=True)
+    details = Column(JSON, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=func.now())
+
+    __table_args__ = (
+        Index("ix_renewal_autopay_events_action_created", "action", "created_at"),
     )
 
 

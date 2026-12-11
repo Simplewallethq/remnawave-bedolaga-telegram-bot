@@ -81,8 +81,10 @@ async def create_platega_subscription(
     next_charge_at: Optional[datetime] = None,
     last_callback_payload: Optional[dict[str, Any]] = None,
     active_user_id: Optional[int] = None,
+    extra_fields: Optional[dict[str, Any]] = None,
 ) -> PlategaSubscription:
     subscription = PlategaSubscription(
+        **(extra_fields or {}),
         user_id=user_id,
         active_user_id=active_user_id,
         platega_subscription_id=platega_subscription_id,

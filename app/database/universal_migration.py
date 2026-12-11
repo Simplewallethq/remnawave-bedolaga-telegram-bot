@@ -2092,6 +2092,98 @@ async def add_year_upsell_schema() -> bool:
         return False
 
 
+async def add_renewal_autopay_schema() -> bool:
+    """A/B «автоплатеж Platega на продлении» (Trello #159).
+
+    users.renewal_autopay_variant, поля автоплатежа продления в
+    platega_subscriptions и журнал renewal_autopay_events. Идемпотентно.
+    """
+    try:
+        db_type = await get_database_type()
+        timestamp_type = "TIMESTAMP" if db_type != "sqlite" else "DATETIME"
+
+        if not await check_column_exists('users', 'renewal_autopay_variant'):
+            async with engine.begin() as conn:
+                await conn.execute(text(
+                    "ALTER TABLE users ADD COLUMN renewal_autopay_variant VARCHAR(16) NULL"
+                ))
+            logger.info("✅ Колонка users.renewal_autopay_variant добавлена")
+        if not await check_index_exists('users', 'ix_users_renewal_autopay_variant'):
+            async with engine.begin() as conn:
+                await conn.execute(text(
+                    "CREATE INDEX ix_users_renewal_autopay_variant ON users (renewal_autopay_variant)"
+                ))
+            logger.info("✅ Индекс ix_users_renewal_autopay_variant создан")
+
+        subscription_columns = [
+            ("purpose", "VARCHAR(32)"),
+            ("plan_id", "INTEGER"),
+            ("period_days", "INTEGER"),
+            ("tariff_price_kopeks", "INTEGER"),
+            ("dedicated_ip_kopeks", "INTEGER"),
+            ("base_price_kopeks", "INTEGER"),
+            ("reminder_far_for", timestamp_type),
+            ("reminder_near_for", timestamp_type),
+        ]
+        for column, column_type in subscription_columns:
+            if await check_column_exists('platega_subscriptions', column):
+                continue
+            async with engine.begin() as conn:
+                await conn.execute(text(
+                    f"ALTER TABLE platega_subscriptions ADD COLUMN {column} {column_type} NULL"
+                ))
+            logger.info("✅ Колонка platega_subscriptions.%s добавлена", column)
+
+        if await check_table_exists('renewal_autopay_events'):
+            return True
+
+        if db_type == 'sqlite':
+            id_column = "id INTEGER PRIMARY KEY AUTOINCREMENT"
+            now_default = "CURRENT_TIMESTAMP"
+            json_type = "TEXT"
+        elif db_type == 'postgresql':
+            id_column = "id SERIAL PRIMARY KEY"
+            now_default = "NOW()"
+            json_type = "JSON"
+        else:
+            id_column = "id INT AUTO_INCREMENT PRIMARY KEY"
+            now_default = "CURRENT_TIMESTAMP"
+            json_type = "JSON"
+
+        statements = [
+            f"""
+            CREATE TABLE renewal_autopay_events (
+                {id_column},
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                variant VARCHAR(16) NULL,
+                action VARCHAR(24) NOT NULL,
+                plan_code VARCHAR(32) NULL,
+                period_days INTEGER NULL,
+                price_kopeks INTEGER NULL,
+                autopay_price_kopeks INTEGER NULL,
+                amount_kopeks INTEGER NULL,
+                platega_subscription_id INTEGER NULL,
+                details {json_type} NULL,
+                created_at {timestamp_type} NOT NULL DEFAULT {now_default}
+            )
+            """,
+            "CREATE INDEX ix_renewal_autopay_events_id ON renewal_autopay_events (id)",
+            "CREATE INDEX ix_renewal_autopay_events_user_id ON renewal_autopay_events (user_id)",
+            "CREATE INDEX ix_renewal_autopay_events_platega_subscription_id "
+            "ON renewal_autopay_events (platega_subscription_id)",
+            "CREATE INDEX ix_renewal_autopay_events_action_created "
+            "ON renewal_autopay_events (action, created_at)",
+        ]
+        async with engine.begin() as conn:
+            for statement in statements:
+                await conn.execute(text(statement))
+        logger.info("✅ Таблица renewal_autopay_events создана")
+        return True
+    except Exception as error:
+        logger.error(f"Ошибка схемы автоплатежа на продлении: {error}")
+        return False
+
+
 async def create_constructor_start_sources_table() -> bool:
     """Метки /start бота-конструктора (продвижение конструктора в Leto).
 
@@ -9597,6 +9689,12 @@ async def run_universal_migration():
             logger.info("✅ Схема A/B «год вместо месяца» готова")
         else:
             logger.warning("⚠️ Проблемы со схемой A/B «год вместо месяца»")
+
+        logger.info("=== СХЕМА A/B «АВТОПЛАТЕЖ НА ПРОДЛЕНИИ» (RENEWAL_AUTOPAY) ===")
+        if await add_renewal_autopay_schema():
+            logger.info("✅ Схема автоплатежа на продлении готова")
+        else:
+            logger.warning("⚠️ Проблемы со схемой автоплатежа на продлении")
 
         logger.info("=== ТАБЛИЦА МЕТОК КОНСТРУКТОРА (CONSTRUCTOR_START_SOURCES) ===")
         if await create_constructor_start_sources_table():

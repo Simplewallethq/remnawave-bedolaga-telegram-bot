@@ -134,6 +134,15 @@ class Settings(BaseSettings):
     # перестаёт делить новых; уже выставленные счета на год оплачиваются по скидке.
     YEAR_UPSELL_ENABLED: bool = True
     YEAR_UPSELL_PERCENT: int = 50
+    # A/B «автоплатеж Platega на продлении» (Trello #159, только Leto-бот).
+    # При продлении на 1 или 3 месяца продлевающий с вероятностью
+    # RENEWAL_AUTOPAY_PERCENT попадает в группу autopay (иначе control); группа
+    # липкая, в users.renewal_autopay_variant. Группе autopay на счёте рядом с
+    # разовой оплатой — «Автоплатеж» со скидкой (renewal_autopay_service).
+    # Выключение прячет кнопку и перестаёт делить; подключённые автоплатежи
+    # продолжают списываться, их отключают в «Автоплатеж».
+    RENEWAL_AUTOPAY_ENABLED: bool = True
+    RENEWAL_AUTOPAY_PERCENT: int = 50
     DEFAULT_TRAFFIC_LIMIT_GB: int = 100
     DEFAULT_DEVICE_LIMIT: int = 1
     DEFAULT_TRAFFIC_RESET_STRATEGY: str = "MONTH"
@@ -1677,6 +1686,12 @@ class Settings(BaseSettings):
 
     def get_year_upsell_percent(self) -> int:
         return self._int_or_default(self.YEAR_UPSELL_PERCENT, 50, minimum=0, maximum=100)
+
+    def is_renewal_autopay_enabled(self) -> bool:
+        return bool(self.RENEWAL_AUTOPAY_ENABLED)
+
+    def get_renewal_autopay_percent(self) -> int:
+        return self._int_or_default(self.RENEWAL_AUTOPAY_PERCENT, 50, minimum=0, maximum=100)
 
     def get_trial_paid_offer_fallback_max_age_hours(self) -> int:
         """Старше скольких часов регистрации фолбэк-триал уже не выдаём (защита от

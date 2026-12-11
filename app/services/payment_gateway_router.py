@@ -211,6 +211,27 @@ class PaymentGatewayRouter:
             return settings.is_smerch_enabled() and settings.is_smerch_bot_allowed(bot_id)
         return False
 
+    def _preferred_usable(
+        self,
+        gateway: str,
+        amount_kopeks: int,
+        *,
+        bypass_minimum: bool = False,
+        source: Optional[str] = None,
+    ) -> bool:
+        """Шлюз может выставить счёт на эту сумму — без учёта его веса."""
+        if gateway != GATEWAY_PLATEGA or not settings.is_platega_universal_enabled():
+            return False
+        if not self._gateway_allowed_for_source(gateway, source):
+            return False
+        limits = self.gateway_limits(gateway)
+        amount = int(amount_kopeks)
+        if not bypass_minimum and amount < limits.min_kopeks:
+            return False
+        if limits.max_kopeks and amount > limits.max_kopeks:
+            return False
+        return True
+
     def enabled_gateways(
         self, source: Optional[str] = None, *, bot_id: Optional[int] = None
     ) -> List[str]:
@@ -448,7 +469,10 @@ class PaymentGatewayRouter:
         metadata: Optional[Dict[str, Any]] = None,
         bypass_minimum: bool = False,
         rng: Optional[random.Random] = None,
+        prefer_gateway: Optional[str] = None,
     ) -> Optional[RoutedInvoice]:
+        """`prefer_gateway` — шлюз первым, мимо весов (A/B автоплатежа на продлении
+        шлёт разовую оплату в Platega). Не выставил — дальше обычный фолбэк."""
         amount_kopeks = int(amount_kopeks)
         description = description or settings.get_balance_payment_description(
             amount_kopeks
@@ -464,6 +488,10 @@ class PaymentGatewayRouter:
             source=source,
             bot_id=bot_id,
         )
+        if prefer_gateway and self._preferred_usable(
+            prefer_gateway, amount_kopeks, bypass_minimum=bypass_minimum, source=source
+        ):
+            order = [prefer_gateway] + [g for g in order if g != prefer_gateway]
         if not order:
             logger.warning(
                 "payment_router: нет доступных шлюзов (сумма=%s, source=%s, user=%s, "

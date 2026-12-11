@@ -110,8 +110,13 @@ class PlategaService:
         currency: str,
         description: str,
         user_email: Optional[str] = None,
+        interval_count: int = 1,
     ) -> Optional[Dict[str, Any]]:
-        """Creates a monthly SBP subscription according to Platega's recurring API."""
+        """Creates an SBP subscription charged every `interval_count` months.
+
+        interval 3 — месяц (30 дней), intervalCount — сколько месяцев между
+        списаниями (Platega принимает 1–12).
+        """
 
         body: Dict[str, Any] = {
             "paymentMethod": 6,
@@ -119,6 +124,7 @@ class PlategaService:
                 "amount": amount,
                 "currency": currency,
                 "interval": 3,
+                "intervalCount": int(interval_count),
             },
             "description": self._sanitize_description(
                 description, self._description_max_length

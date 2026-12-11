@@ -24,6 +24,7 @@ from app.services.payment.onepayment_card_alt import (
 )
 from app.database.models import PaymentMethod, TransactionType
 from app.localization.texts import get_texts
+from app.services import renewal_autopay_service
 from app.services.platega_service import PlategaService
 from app.services.subscription_auto_purchase_service import (
     auto_purchase_saved_cart_after_topup,
@@ -132,6 +133,8 @@ class PlategaPaymentMixin:
         user_id: int,
         amount_kopeks: int,
         description: str,
+        interval_count: int = 1,
+        extra_fields: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         service: Optional[PlategaService] = getattr(self, "platega_service", None)
         if not service or not service.is_configured:
@@ -167,6 +170,7 @@ class PlategaPaymentMixin:
                 description=description,
                 status="PENDING",
                 redirect_url=None,
+                extra_fields=extra_fields,
             )
         except IntegrityError:
             await db.rollback()
@@ -184,6 +188,7 @@ class PlategaPaymentMixin:
                 currency=settings.PLATEGA_CURRENCY,
                 description=description,
                 user_email=await self._resolve_platega_user_email(db, user_id),
+                interval_count=interval_count,
             )
         except Exception as error:  # pragma: no cover - network errors
             logger.exception("Ошибка создания регулярной подписки Platega: %s", error)
@@ -650,6 +655,7 @@ class PlategaPaymentMixin:
                 active_user_id=None if is_terminal else subscription.user_id,
                 set_active_user_id=True,
             )
+            await renewal_autopay_service.handle_status_change(subscription, status_raw)
             return True
 
         amount_kopeks = self._subscription_callback_amount_kopeks(normalized["amount"])
@@ -720,6 +726,12 @@ class PlategaPaymentMixin:
                 active_user_id=None,
                 set_active_user_id=True,
             )
+            try:
+                await renewal_autopay_service.handle_failed_charge(
+                    db, subscription, bot=getattr(self, "bot", None)
+                )
+            except Exception as error:  # pragma: no cover - уведомление не критично
+                logger.error("Ошибка обработки отказа автоплатежа на продлении: %s", error)
             return True
 
         if status_raw not in {"PENDING", "CHARGEBACKED"}:
@@ -1079,6 +1091,21 @@ class PlategaPaymentMixin:
 
         method_title = settings.get_platega_method_display_title(payment.payment_method_code)
 
+        # Списание автоплатежа на продлении: продлеваем тариф по закреплённой
+        # цене, корзину и обычные уведомления о пополнении не трогаем.
+        renewal_autopay_handled = False
+        try:
+            renewal_autopay_handled = await renewal_autopay_service.handle_paid_charge(
+                db, user, payment, bot=getattr(self, "bot", None)
+            )
+        except Exception as error:
+            logger.error(
+                "Ошибка продления по автоплатежу Platega для пользователя %s: %s",
+                payment.user_id,
+                error,
+                exc_info=True,
+            )
+
         # Сначала пробуем автопокупку
         auto_purchase_success = False
         try:
@@ -1088,6 +1115,9 @@ class PlategaPaymentMixin:
             has_saved_cart = await user_cart_service.has_user_cart(user.id)
 
             if bonus_decision.is_campaign_payment and not bonus_decision.is_duplicate:
+                has_saved_cart = False
+                checkout_snapshot = None
+            if renewal_autopay_handled:
                 has_saved_cart = False
                 checkout_snapshot = None
 
@@ -1118,7 +1148,11 @@ class PlategaPaymentMixin:
             )
 
         # Уведомление пользователю только если автопокупка не сработала
-        if not auto_purchase_success and getattr(self, "bot", None):
+        if (
+            not auto_purchase_success
+            and not renewal_autopay_handled
+            and getattr(self, "bot", None)
+        ):
             try:
                 if bonus_decision.is_campaign_payment and not bonus_decision.is_duplicate:
                     await vpn_deposit_bonus_service.send_success_message(self.bot, user)

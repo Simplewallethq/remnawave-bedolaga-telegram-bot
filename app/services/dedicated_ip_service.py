@@ -526,6 +526,7 @@ async def charge_and_apply(
     await clear_invoice_choice(user.id)
     if is_new:
         await notify_low_stock_if_needed(db, bot)
+    _check_renewal_autopay(user.id, bot)
     return slot
 
 
@@ -578,7 +579,15 @@ async def set_autorenew(db: AsyncSession, slot: DedicatedIpSlot, value: bool) ->
     await db.refresh(slot)
     if slot.user_id:
         await clear_invoice_choice(slot.user_id)
+        _check_renewal_autopay(slot.user_id)
     return slot
+
+
+def _check_renewal_autopay(user_id: int, bot=None) -> None:
+    """IP добавили или сняли с продления — автоплатеж Platega со старой суммой снимаем."""
+    from app.services import renewal_autopay_service
+
+    renewal_autopay_service.schedule_composition_check(user_id, check_ip=True, bot=bot)
 
 
 async def release_slot(db: AsyncSession, slot: DedicatedIpSlot, *, reason: str, sync_panel: bool = True) -> None:

@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database.models import User
 from app.localization.texts import get_texts
+from app.services import renewal_autopay_service
 from app.services.blacklist_service import blacklist_service
 from app.services.payment.onepayment_card_alt import CARD_ALT_CALLBACK_PREFIX
 from app.services.payment_gateway_router import (
@@ -57,6 +58,7 @@ async def process_auto_payment_amount(
     state: FSMContext,
     *,
     source: str = SOURCE_BALANCE,
+    prefer_gateway: str | None = None,
 ) -> bool:
     texts = get_texts(db_user.language)
 
@@ -128,6 +130,7 @@ async def process_auto_payment_amount(
             amount_kopeks=amount_kopeks,
         ),
         bypass_minimum=bypass_minimum,
+        prefer_gateway=prefer_gateway,
     )
 
     if not routed:
@@ -208,6 +211,21 @@ async def _render_invoice(
         ).format(amount=amount_label)
         pay_button_style = ButtonStyle.SUCCESS
 
+    # A/B автоплатежа на продлении: группе autopay — «Оплатить разово» и рядом
+    # «Автоплатеж» (только когда разовый счёт выставила Platega).
+    renewal_offer = (
+        tariff_summary.get("renewal_autopay") if isinstance(tariff_summary, dict) else None
+    )
+    if not isinstance(renewal_offer, dict):
+        renewal_offer = None
+    show_renewal_autopay = (
+        renewal_offer is not None
+        and getattr(routed, "gateway", None) == "platega"
+        and renewal_autopay_service.shows_button(renewal_offer)
+    )
+    if show_renewal_autopay:
+        pay_button_text = renewal_autopay_service.pay_once_button_text(texts, amount_kopeks)
+
     rows = [
         [
             types.InlineKeyboardButton(
@@ -215,6 +233,15 @@ async def _render_invoice(
             )
         ]
     ]
+    if show_renewal_autopay:
+        rows.append(
+            [
+                types.InlineKeyboardButton(
+                    text=renewal_autopay_service.autopay_button_text(texts, renewal_offer),
+                    callback_data=renewal_offer["callback"],
+                )
+            ]
+        )
     if card_alt_enabled:
         rows.append(
             [
@@ -310,6 +337,8 @@ async def _render_invoice(
         note = tariff_summary.get("note")
         if isinstance(note, str) and note:
             instructions = f"{note}\n\n{instructions}"
+        if show_renewal_autopay:
+            instructions += "\n\n" + renewal_autopay_service.checkout_note(texts, renewal_offer)
     else:
         rows.extend(
             [
@@ -408,6 +437,19 @@ async def _render_invoice(
         message_id=invoice_message.message_id,
         extra_metadata=extra_metadata or None,
     )
+
+    if renewal_offer is not None:
+        await renewal_autopay_service.log_event(
+            db_user,
+            renewal_autopay_service.ACTION_SHOWN,
+            variant=renewal_offer.get("variant"),
+            offer=renewal_offer,
+            details={
+                "gateway": getattr(routed, "gateway", None),
+                "button": show_renewal_autopay,
+                "invoice_kopeks": amount_kopeks,
+            },
+        )
 
     await state.update_data(
         topup_invoice_message_id=invoice_message.message_id,

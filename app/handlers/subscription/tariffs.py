@@ -52,6 +52,7 @@ from app.services.plan_pricing_service import (
 )
 from app.services import cyber_monday_service
 from app.services import year_upsell_service
+from app.services import renewal_autopay_service
 from app.services.cold_solo_offer_service import cold_solo_offer_service
 from app.services.hot_invoice_offer_service import hot_invoice_offer_service
 from app.services.expired_subscription_offer_service import expired_subscription_offer_service
@@ -236,8 +237,13 @@ async def _start_tariff_platega_checkout(
     balance_callback: str | None = None,
     dedicated_ip: Optional[dict] = None,
     note: Optional[str] = None,
+    renewal_autopay: Optional[dict] = None,
 ) -> None:
     """Create a Platega invoice for a tariff operation with an optional balance-payment action.
+
+    `renewal_autopay` — счёт продления в A/B автоплатежа (renewal_autopay_service):
+    разовый счёт выставляем через Platega мимо весов роутера, группе autopay
+    рядом рисуется кнопка «Автоплатеж».
 
     `dedicated_ip` — кнопка допродажи IP на счёте: {"available", "selected",
     "price_kopeks", "toggle_callback"}; total_kopeks уже включает IP, если selected.
@@ -287,6 +293,7 @@ async def _start_tariff_platega_checkout(
                 else {}
             ),
             **({"note": note} if note else {}),
+            **({"renewal_autopay": renewal_autopay} if renewal_autopay else {}),
         },
     )
 
@@ -302,6 +309,7 @@ async def _start_tariff_platega_checkout(
                 invoice_kopeks,
                 state,
                 source=SOURCE_PARTIAL,
+                prefer_gateway="platega" if renewal_autopay else None,
             )
         if created:
             await callback.answer()
@@ -1080,6 +1088,9 @@ async def finalize_tariff_purchase(
     except Exception as e:
         logger.warning(f"Не удалось синхронизировать новую подписку {new_sub.id}: {e}")
 
+    renewal_autopay_service.schedule_composition_check(
+        db_user.id, plan_id=plan.id, period_days=period_days, bot=bot
+    )
     return new_sub, transaction, was_trial_conversion
 
 
@@ -1153,6 +1164,11 @@ async def finalize_tariff_renewal(
     except Exception as e:
         logger.warning(f"Не удалось синхронизировать продление подписки {subscription.id}: {e}")
 
+    # Продлил на другой срок или другой тариф — автоплатеж Platega со старой
+    # суммой снимаем (своё же списание автоплатежа совпадает и ничего не делает).
+    renewal_autopay_service.schedule_composition_check(
+        db_user.id, plan_id=plan.id, period_days=period_days
+    )
     return subscription, transaction, old_end_date
 
 
@@ -1213,6 +1229,7 @@ async def finalize_tier_switch(
     except Exception as e:
         logger.warning(f"Не удалось синхронизировать смену тарифа подписки {active_sub.id}: {e}")
 
+    renewal_autopay_service.schedule_composition_check(db_user.id, plan_id=plan.id)
     return active_sub
 
 
@@ -2351,6 +2368,15 @@ async def _execute_renewal(
     cart_ip_kopeks = ip_kopeks if ip_addon["available"] else None
 
     if not pay_from_balance:
+        renewal_offer = await renewal_autopay_service.build_checkout_offer(
+            db,
+            db_user,
+            plan=plan,
+            period_days=period_days,
+            price_kopeks=price_kopeks,
+            base_price_kopeks=base_price_kopeks,
+            ip_kopeks=ip_kopeks,
+        )
         await _save_tariff_intent_cart(
             db_user,
             tariff_op="renew",
@@ -2375,6 +2401,7 @@ async def _execute_renewal(
                 if _cyber_monday_gift_period(db_user) == period_days
                 else {}
             ),
+            renewal_autopay=renewal_offer,
         )
         return
 
@@ -2397,6 +2424,13 @@ async def _execute_renewal(
         await _apply_dedicated_ip_after_tariff(db, db_user, subscription, period_days, ip_kopeks, callback.bot)
     if pay_from_balance:
         await _delete_tariff_intent_cart(db_user)
+        await renewal_autopay_service.log_manual_renewal(
+            db_user,
+            plan_code=plan.code,
+            period_days=period_days,
+            price_kopeks=price_kopeks,
+            action=renewal_autopay_service.ACTION_PAID_BALANCE,
+        )
     await _mark_tariff_offer_claimed(
         db,
         hot_offer,
@@ -2423,6 +2457,158 @@ async def _execute_renewal(
         reply_markup=build_success_management_keyboard(),
         parse_mode="HTML",
     )
+
+
+async def start_renewal_autopay(
+    callback: types.CallbackQuery,
+    db_user: User,
+    db: AsyncSession,
+    state: FSMContext,
+):
+    """rnap:{plan}:{days} — «Автоплатеж» на счёте продления: подписка Platega и ссылка."""
+    texts = get_texts(db_user.language)
+    parts = (callback.data or "").split(":")
+    try:
+        plan_id = int(parts[1])
+        period_days = int(parts[2])
+    except (IndexError, ValueError):
+        await callback.answer("bad_callback", show_alert=False)
+        return
+
+    active_sub = await _resolve_renewable_subscription(db_user)
+    if not active_sub or active_sub.plan_id != plan_id:
+        await callback.answer(
+            texts.t("SUBSCRIPTION_NOT_ACTIVE", "Подписка не активна."),
+            show_alert=True,
+        )
+        return
+    plan = await get_plan_by_id(db, plan_id)
+    if plan is None:
+        await callback.answer(
+            texts.t("TARIFFS_PLAN_NOT_FOUND", "Тариф не найден."),
+            show_alert=True,
+        )
+        return
+
+    base_price_kopeks = await get_plan_price(
+        db, plan.id, period_days, cohort=resolve_pricing_cohort(db_user)
+    )
+    price_kopeks = base_price_kopeks
+    offer_price, _, _ = await _get_hot_invoice_tariff_offer(
+        db,
+        db_user,
+        plan_code=plan.code,
+        period_days=period_days,
+        base_price_kopeks=base_price_kopeks,
+    )
+    if offer_price is None:
+        offer_price, _, _ = await _get_expired_subscription_tariff_offer(
+            db,
+            db_user,
+            plan_code=plan.code,
+            period_days=period_days,
+            base_price_kopeks=base_price_kopeks,
+        )
+    if offer_price is not None:
+        price_kopeks = offer_price
+    ip_addon = await _dedicated_ip_addon(
+        db,
+        db_user,
+        period_days,
+        plan_code=plan.code,
+        first_purchase=False,
+        paid_until=_expected_end_date(db_user, active_sub, period_days, renew=True),
+        toggle_callback=f"dip_inv:renew:{plan.id}:{period_days}",
+    )
+    ip_kopeks = ip_addon["price_kopeks"] if ip_addon["selected"] else 0
+    offer = None
+    if price_kopeks is not None:
+        offer = await renewal_autopay_service.build_checkout_offer(
+            db,
+            db_user,
+            plan=plan,
+            period_days=period_days,
+            price_kopeks=price_kopeks,
+            base_price_kopeks=base_price_kopeks,
+            ip_kopeks=ip_kopeks,
+        )
+    if not renewal_autopay_service.shows_button(offer):
+        await callback.answer(
+            texts.t(
+                "RENEWAL_AUTOPAY_UNAVAILABLE",
+                "Автоплатеж сейчас недоступен, оплати разово.",
+            ),
+            show_alert=True,
+        )
+        return
+
+    await renewal_autopay_service.log_event(
+        db_user, renewal_autopay_service.ACTION_CLICK, offer=offer
+    )
+    result = await renewal_autopay_service.create_autopay_link(
+        db, db_user, offer, bot=callback.bot
+    )
+    if result.get("error"):
+        await renewal_autopay_service.log_event(
+            db_user,
+            renewal_autopay_service.ACTION_LINK_ERROR,
+            offer=offer,
+            details={"error": result["error"]},
+        )
+        if result["error"] == "already_active":
+            message = texts.t(
+                "RENEWAL_AUTOPAY_ALREADY_ACTIVE",
+                "Автоплатеж уже подключён: Управление подпиской → Автоплатеж.",
+            )
+        else:
+            message = texts.t(
+                "RENEWAL_AUTOPAY_LINK_ERROR",
+                "Не получилось подключить автоплатеж. Попробуй ещё раз или оплати разово.",
+            )
+        await callback.answer(message, show_alert=True)
+        return
+
+    await renewal_autopay_service.log_event(
+        db_user,
+        renewal_autopay_service.ACTION_LINK,
+        offer=offer,
+        subscription=result.get("subscription"),
+        details={"reused": bool(result.get("reused"))},
+    )
+    period = renewal_autopay_service.period_phrase(texts, period_days)
+    amount = settings.format_price(offer["amount_kopeks"])
+    text = texts.t(
+        "RENEWAL_AUTOPAY_LINK_TEXT",
+        "<b>Автоплатеж — {amount} раз в {period}</b>\n\n"
+        "Нажми кнопку, подтверди автоплатеж в приложении банка и оплати первый "
+        "платёж — подписка сразу продлится.\n\n"
+        "Ссылка действует 30 минут.",
+    ).format(amount=amount, period=period)
+    keyboard = types.InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                types.InlineKeyboardButton(
+                    text=texts.t(
+                        "RENEWAL_AUTOPAY_LINK_BUTTON", "Подключить автоплатеж – {amount}"
+                    ).format(amount=amount),
+                    url=result["url"],
+                )
+            ],
+            [
+                types.InlineKeyboardButton(
+                    text=texts.BACK,
+                    callback_data=f"tariff_renew:{plan.id}:{period_days}",
+                )
+            ],
+        ]
+    )
+    await edit_or_answer_photo(
+        callback,
+        text,
+        keyboard,
+        photo_path=PAY_IMAGE_PATH if os.path.exists(PAY_IMAGE_PATH) else None,
+    )
+    await callback.answer()
 
 
 async def pay_tariff_from_balance(
@@ -2569,6 +2755,10 @@ async def toggle_dedicated_ip_on_invoice(
 
 
 def register_handlers(dp: Dispatcher):
+    dp.callback_query.register(
+        start_renewal_autopay,
+        F.data.startswith(renewal_autopay_service.CALLBACK_PREFIX),
+    )
     dp.callback_query.register(
         claim_cold_solo_offer,
         F.data.startswith("cold_solo_offer:claim:"),

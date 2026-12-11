@@ -26,6 +26,7 @@ from app.services.hot_invoice_offer_service import hot_invoice_offer_service
 from app.services.expired_subscription_offer_service import expired_subscription_offer_service
 from app.services.legacy_pro_offer_service import legacy_pro_offer_service
 from app.services import year_upsell_service
+from app.services import renewal_autopay_service
 from app.services.subscription_checkout_service import clear_subscription_checkout_draft
 from app.services.subscription_purchase_service import (
     PurchaseOptionsContext,
@@ -836,6 +837,21 @@ async def _auto_tariff_purchase(
             )
             return False
 
+    elif offer_type == renewal_autopay_service.OFFER_TYPE:
+        # Списание автоплатежа Platega на продлении: цена закреплена в подписке.
+        fixed_offer_price = await renewal_autopay_service.locked_price(db, cart_data)
+        expected_price = _safe_int(cart_data.get("price_override_kopeks"))
+        if (
+            tariff_op != "renew"
+            or fixed_offer_price is None
+            or expected_price != fixed_offer_price
+        ):
+            logger.info(
+                "🔁 Автопокупка тарифа: цена автоплатежа на продлении недействительна для %s",
+                user.telegram_id,
+            )
+            return False
+
     elif offer_type == expired_subscription_offer_service.NOTIFICATION_TYPE:
         base_offer_price = await get_plan_price(
             db,
@@ -940,6 +956,14 @@ async def _auto_tariff_purchase(
             if result is None:
                 return False
             subscription, transaction, old_end_date = result
+            if offer_type != renewal_autopay_service.OFFER_TYPE:
+                await renewal_autopay_service.log_manual_renewal(
+                    user,
+                    plan_code=plan.code,
+                    period_days=period_days,
+                    price_kopeks=price,
+                    action=renewal_autopay_service.ACTION_PAID_ONCE,
+                )
             if offer_type == hot_invoice_offer_service.NOTIFICATION_TYPE:
                 base_price = await get_plan_price(
                     db, plan.id, period_days, cohort=cohort
