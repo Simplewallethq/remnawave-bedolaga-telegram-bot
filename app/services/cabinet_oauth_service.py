@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
 from dataclasses import dataclass
@@ -156,7 +157,7 @@ async def fetch_yandex_profile(code: str, code_verifier: Optional[str]) -> OAuth
                 info = await _read_json(resp)
                 if resp.status != 200:
                     raise OAuthError("provider_error", f"info HTTP {resp.status}", upstream=True)
-    except aiohttp.ClientError as error:
+    except (aiohttp.ClientError, asyncio.TimeoutError) as error:
         raise OAuthError("provider_unavailable", str(error), upstream=True)
 
     uid = str(info.get("id") or "").strip()
@@ -211,7 +212,7 @@ async def fetch_vk_profile(
                 info = await _read_json(resp)
                 if resp.status != 200 or info.get("error"):
                     raise OAuthError("provider_error", f"user_info HTTP {resp.status}", upstream=True)
-    except aiohttp.ClientError as error:
+    except (aiohttp.ClientError, asyncio.TimeoutError) as error:
         raise OAuthError("provider_unavailable", str(error), upstream=True)
 
     vk_user = info.get("user") or {}
