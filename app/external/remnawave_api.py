@@ -1015,6 +1015,11 @@ class RemnaWaveAPI:
             }
             await self._make_request('POST', '/api/hwid/devices/delete', data=delete_data)
             return True
+        except RemnaWaveAPIError as e:
+            if e.status_code == 404:  # устройства уже нет
+                return True
+            logger.error(f"Ошибка удаления устройства {device_hwid}: {e}")
+            return False
         except Exception as e:
             logger.error(f"Ошибка удаления устройства {device_hwid}: {e}")
             return False

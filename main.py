@@ -118,6 +118,12 @@ async def main():
         ):
             await init_db()
 
+        if settings.get_trial_hash_secret() is None:
+            logger.error(
+                "❌ TRIAL_HASH_SECRET не задан или короче 32 символов: "
+                "удаление аккаунта (POST /api/users/{id}/erase) отвечает 503"
+            )
+
         skip_migration = os.getenv('SKIP_MIGRATION', 'false').lower() == 'true'
 
         if not skip_migration:

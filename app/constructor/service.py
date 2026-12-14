@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database.crud.copycat import get_copycat_bot_by_token
+from app.database.crud.trial_usage_hash import deny_trial_if_erased
 from app.database.crud.user import create_user, get_user_by_telegram_id
 from app.database.models import ConstructorStartSource, CopycatBot, User, UserStatus
 from app.services import owner_platform_service as platform
@@ -176,7 +177,7 @@ async def ensure_owner_account(db: AsyncSession, tg: TgUser) -> User:
         user.last_activity = datetime.utcnow()
         await db.commit()
         return user
-    return await create_user(
+    user = await create_user(
         db,
         telegram_id=tg.id,
         username=tg.username,
@@ -186,6 +187,8 @@ async def ensure_owner_account(db: AsyncSession, tg: TgUser) -> User:
         language_code=tg.language_code,
         bot_id=settings.OWNER_PLATFORM_BOT_ID,
     )
+    await deny_trial_if_erased(db, user)
+    return user
 
 
 # ---------------------------------------------------------------- токен

@@ -16,7 +16,7 @@ from app.database.crud.user import (
     get_user_by_referral_code,
     get_user_by_remnawave_uuid,
 )
-from app.database.models import Subscription, User, UserPromoGroup
+from app.database.models import Subscription, User, UserPromoGroup, UserStatus
 from app.utils.passwords import verify_password
 from app.utils.subscription_code import extract_subscription_code
 
@@ -157,7 +157,11 @@ class CabinetAuthService:
     async def get_user_for_token(
         self, db: AsyncSession, user_id: int
     ) -> Optional[User]:
-        return await get_user_by_id(db, user_id)
+        user = await get_user_by_id(db, user_id)
+        # JWT кабинета не хранится на сервере: стёртому аккаунту отказываем здесь.
+        if user is not None and user.status == UserStatus.ERASED.value:
+            return None
+        return user
 
 
 cabinet_auth_service = CabinetAuthService()
