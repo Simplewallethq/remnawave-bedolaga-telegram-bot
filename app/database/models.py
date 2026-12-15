@@ -51,6 +51,8 @@ class UserStatus(Enum):
     ACTIVE = "active"
     BLOCKED = "blocked"
     DELETED = "deleted"
+    # Стёрт по запросу пользователя: строка обезличена и остаётся якорем платежей.
+    ERASED = "erased"
 
 
 class SubscriptionStatus(Enum):
@@ -1582,6 +1584,24 @@ class CabinetOtp(Base):
     attempts = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime, default=func.now(), nullable=False)
     expires_at = Column(DateTime, nullable=False, index=True)
+
+
+class TrialUsageHash(Base):
+    """HMAC device_id / telegram_id стёртых аккаунтов: повторный триал не выдаётся.
+
+    Без связи с пользователем и сырых идентификаторов (crud/trial_usage_hash.py).
+    """
+
+    __tablename__ = "trial_usage_hashes"
+    __table_args__ = (UniqueConstraint("kind", "hash", name="uq_trial_usage_hashes_kind_hash"),)
+
+    KIND_DEVICE = "device"
+    KIND_TELEGRAM = "telegram"
+
+    id = Column(Integer, primary_key=True)
+    kind = Column(String(16), nullable=False)
+    hash = Column(String(64), nullable=False)
+    created_at = Column(DateTime, default=func.now(), nullable=False)
 
 
 class SubscriptionPlan(Base):

@@ -9,7 +9,7 @@ from app.branding.context import use_brand_for_user
 from app.localization.texts import get_texts
 from app.utils.bot_registry import bot_for_user
 from app.utils.user_utils import is_partner_account, is_rays_program_available_for
-from app.database.models import RayTransactionType, User
+from app.database.models import RayTransactionType, User, UserStatus
 from app.services.referral_service import send_referral_notification
 
 logger = logging.getLogger(__name__)
@@ -52,7 +52,7 @@ async def award_rays_for_referral_purchase(
             return False
 
         referrer = await get_user_by_id(db, buyer.referred_by_id)
-        if not referrer:
+        if not referrer or referrer.status == UserStatus.ERASED.value:
             logger.error("Реферер %s не найден для начисления лучей", buyer.referred_by_id)
             return False
 

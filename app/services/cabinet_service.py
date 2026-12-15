@@ -652,8 +652,8 @@ async def remove_device(db: AsyncSession, user: User, device_hwid: str) -> bool:
         return False
 
     # Только после успеха в панели: иначе пометим отозванным то, что осталось на месте.
-    if removed:
-        await _revoke_links(db, [device_hwid])
+    if removed and user.subscription is not None:
+        await _revoke_links(db, user.subscription.id, [device_hwid])
     return removed
 
 
@@ -677,10 +677,10 @@ async def reset_devices(db: AsyncSession, user: User) -> bool:
     return reset
 
 
-async def _revoke_links(db: AsyncSession, device_ids: List[str]) -> None:
+async def _revoke_links(db: AsyncSession, subscription_id: int, device_ids: List[str]) -> None:
     """Отзыв не должен ронять удаление: панель уже отработала."""
     try:
-        count = await revoke_device_links(db, device_ids)
+        count = await revoke_device_links(db, subscription_id, device_ids)
         if count:
             logger.info(f"Отозвано привязок устройств: {count}")
     except Exception as error:

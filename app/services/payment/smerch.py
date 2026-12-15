@@ -18,6 +18,7 @@ from app.database.models import (
     TransactionType,
     Transaction,
     User,
+    UserStatus,
 )
 from app.services.smerch_service import SmerchService, SmerchAPIError
 from app.database.crud import smerch as payment_module
@@ -308,6 +309,18 @@ class SmerchPaymentMixin:
             .execution_options(populate_existing=True)
         )
         user = user_result.scalar_one()
+        if user.status == UserStatus.ERASED.value:
+            # Счёт создан до стирания: деньги не зачисляем, счёт закрываем как терминальный.
+            logger.warning(
+                "Smerch: счёт %s оплачен после стирания пользователя %s, зачисление пропущено",
+                payment.id,
+                user.id,
+            )
+            payment.status = "FAILED"
+            payment.callback_payload = payload
+            payment.updated_at = datetime.utcnow()
+            await db.commit()
+            return payment
         credit_amount_kopeks = int(payment.amount_kopeks)
         old_balance = user.balance_kopeks
         was_first_topup = not user.has_made_first_topup
@@ -336,7 +349,9 @@ class SmerchPaymentMixin:
 
         from app.services.payment_service import get_user_by_id
 
-        user = await get_user_by_id(db, user.id) or user
+        user = await get_user_by_id(db, user.id)
+        if user is None:
+            return payment
         user_bot, brand_bot_id = self._smerch_payment_bot(payment, user)
 
         existing_metadata = dict(getattr(payment, "metadata_json", {}) or {})

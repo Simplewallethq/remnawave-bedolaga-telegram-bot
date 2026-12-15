@@ -82,6 +82,7 @@ from app.utils.fsm import clear_state_preserving_pending_start_payload
 from app.database.crud.subscription import decrement_subscription_server_counts
 from app.services.blacklist_service import blacklist_service
 from app.database.crud.device_link import get_device_link, create_device_link
+from app.database.crud.trial_usage_hash import deny_trial_if_erased, is_device_trial_used
 from app.utils.subscription_utils import get_raw_subscription_link
 
 
@@ -480,23 +481,27 @@ async def _activate_trial_or_deny_for_device(
     Returns True if the user ends up registered (trial granted OR denied
     placeholder created); False only if trial activation itself failed.
     """
-    existing_link = await get_device_link(db, device_id) if device_id else None
-    if existing_link is not None:
-        logger.info(
-            "🚫 Устройство %s уже привязывалось к подписке %s — триал не выдаётся",
-            device_id,
-            existing_link.subscription_id,
-        )
+    subscription = getattr(user, "subscription", None)
+    # Заглушку мог создать deny_trial_if_erased сразу после регистрации — тогда дело в Telegram-аккаунте.
+    denied_key, denied_default = (
+        "TRIAL_DENIED_TELEGRAM_REUSED",
+        "⚠️ Пробный период для этого Telegram-аккаунта недоступен — он уже "
+        "использовался ранее. Оформите подписку, чтобы продолжить.",
+    )
+    if subscription is None and await is_device_trial_used(db, device_id):
+        logger.info("🚫 Устройство %s уже использовалось — триал не выдаётся", device_id)
         await create_trial_denied_subscription(db, user.id)
         await db.refresh(user, ["subscription"])
-
-        lang = language or getattr(user, "language", None) or DEFAULT_LANGUAGE
-        texts = get_texts(lang)
-        denied_text = texts.t(
+        subscription = user.subscription
+        denied_key, denied_default = (
             "TRIAL_DENIED_DEVICE_REUSED",
             "⚠️ Пробный период для этого устройства недоступен — оно уже "
             "использовалось ранее. Оформите подписку, чтобы продолжить.",
         )
+    if subscription is not None and subscription.used_trial_failed:
+        lang = language or getattr(user, "language", None) or DEFAULT_LANGUAGE
+        texts = get_texts(lang)
+        denied_text = texts.t(denied_key, denied_default)
         target_message = message_or_callback
         if is_callback:
             target_message = getattr(message_or_callback, "message", message_or_callback)
@@ -2060,6 +2065,7 @@ async def complete_registration_from_callback(
             referral_code=referral_code,
             bot_id=callback.bot.id if callback.bot else None,
         )
+        await deny_trial_if_erased(db, user)
         # Группы A/B (платный триал, «год вместо месяца») назначаются один раз
         # при регистрации в боте и дальше не меняются.
         trial_variant = trial_paid_offer_service.assign_variant(user)
@@ -2379,6 +2385,7 @@ async def complete_registration(
             referral_code=referral_code,
             bot_id=message.bot.id if message.bot else None,
         )
+        await deny_trial_if_erased(db, user)
         # Группы A/B (платный триал, «год вместо месяца») назначаются один раз
         # при регистрации в боте и дальше не меняются.
         trial_variant = trial_paid_offer_service.assign_variant(user)
@@ -2784,6 +2791,7 @@ async def required_sub_channel_check(
                         referral_code=referral_code,
                         bot_id=query.bot.id if query.bot else None,
                     )
+                    await deny_trial_if_erased(db, user)
                     # Группы A/B (платный триал, «год вместо месяца») назначаются один раз
                     # при регистрации в боте и дальше не меняются.
                     trial_variant = trial_paid_offer_service.assign_variant(user)

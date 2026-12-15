@@ -19,13 +19,13 @@ from app.config import settings
 from app.database.models import UserStatus
 from app.database.crud.device_link import (
     create_device_link,
-    get_device_link,
     restore_revoked_device_link,
 )
 from app.database.crud.subscription import (
     create_trial_denied_subscription,
     create_trial_subscription,
 )
+from app.database.crud.trial_usage_hash import is_device_trial_used
 from app.database.crud.user import (
     create_web_user,
     get_user_by_email,
@@ -153,13 +153,10 @@ async def verify_otp(
         # выдаём — создаём disabled-заглушку с used_trial_failed=True и без
         # аккаунта RemnaWave (VPN-доступа нет). Логика идентична device-deeplink
         # флоу в handlers/start.py.
-        existing_link = await get_device_link(db, device_id) if device_id else None
-        if existing_link is not None:
+        if await is_device_trial_used(db, device_id):
             logger.info(
-                "🚫 OTP: устройство %s уже использовалось (подписка %s) — "
-                "триал не выдаётся для %s",
+                "🚫 OTP: устройство %s уже использовалось — триал не выдаётся для %s",
                 device_id,
-                existing_link.subscription_id,
                 email,
             )
             await create_trial_denied_subscription(db, user.id)
@@ -246,7 +243,7 @@ async def issue_cabinet_token(
     логина по email/паролю. Токен идентичен тому, что выдают /cabinet/auth/*.
     """
     user = await get_user_by_id(db, payload.user_id)
-    if user is None:
+    if user is None or user.status == UserStatus.ERASED.value:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="User not found")
 
     token = cabinet_auth_service.issue_token(user)

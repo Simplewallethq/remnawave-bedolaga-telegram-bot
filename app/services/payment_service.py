@@ -9,6 +9,7 @@ from typing import Optional
 from aiogram import Bot
 
 from app.config import settings
+from app.database.models import UserStatus
 from app.utils.currency_converter import currency_converter  # noqa: F401
 from app.external.cryptobot import CryptoBotService
 from app.external.heleket import HeleketService
@@ -86,8 +87,12 @@ async def add_user_balance(*args, **kwargs):
 
 
 async def get_user_by_id(*args, **kwargs):
+    """Стёртый пользователь для платёжных обработчиков не существует: поздний webhook ничего не зачисляет."""
     user_crud = import_module("app.database.crud.user")
-    return await user_crud.get_user_by_id(*args, **kwargs)
+    user = await user_crud.get_user_by_id(*args, **kwargs)
+    if user is not None and user.status == UserStatus.ERASED.value:
+        return None
+    return user
 
 
 async def get_user_by_telegram_id(*args, **kwargs):

@@ -1392,6 +1392,11 @@ async def stream_notifications(
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail="Notifications are disabled")
 
     user_id = cabinet_auth_service.decode_sse_ticket(ticket)
+    if user_id:
+        # Тикет мог быть выдан до стирания аккаунта.
+        async for session in get_db():
+            if await cabinet_auth_service.get_user_for_token(session, user_id) is None:
+                user_id = None
     if not user_id:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired stream ticket"

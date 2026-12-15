@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database.crud.copycat import get_copycat_bot_by_token
+from app.database.crud.trial_usage_hash import deny_trial_if_erased
 from app.database.crud.user import create_user, get_user_by_telegram_id, resolve_referrer_by_link_payload
 from app.database.models import User, UserStatus
 from app.keyboards.owner import back_keyboard, bot_ready_keyboard, cancel_keyboard
@@ -58,7 +59,7 @@ async def _ensure_platform_user(callback: types.CallbackQuery, state: FSMContext
     if not referrer_id and data.get("referral_code"):
         referrer = await resolve_referrer_by_link_payload(db, data["referral_code"])
         referrer_id = referrer.id if referrer else None
-    return await create_user(
+    user = await create_user(
         db,
         telegram_id=from_user.id,
         username=from_user.username,
@@ -69,6 +70,8 @@ async def _ensure_platform_user(callback: types.CallbackQuery, state: FSMContext
         referred_by_id=referrer_id,
         bot_id=callback.bot.id,
     )
+    await deny_trial_if_erased(db, user)
+    return user
 
 
 async def choose_create(callback: types.CallbackQuery, state: FSMContext, db: AsyncSession, db_user: Optional[User] = None):

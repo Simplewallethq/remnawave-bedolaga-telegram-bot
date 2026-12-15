@@ -195,6 +195,23 @@ async def test_duplicate_and_late_status_cannot_double_credit(ledger):
 
 
 @pytest.mark.anyio
+async def test_paid_webhook_for_erased_user_closes_payment_without_credit(ledger):
+    maker, (uid, pid) = ledger
+    async with maker() as db:
+        (await db.get(User, uid)).status = "erased"
+        await db.commit()
+        payment = await db.get(SmerchPayment, pid)
+        assert await SmerchPaymentMixin()._apply_smerch_status(
+            db, payment, "PAID", paid_payload()
+        )
+    async with maker() as db:
+        assert (await db.get(User, uid)).balance_kopeks == 500
+        payment = await db.get(SmerchPayment, pid)
+        assert not payment.is_paid and payment.status == "FAILED"
+        assert await db.scalar(select(func.count()).select_from(Transaction)) == 0
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     "payload",
     [
