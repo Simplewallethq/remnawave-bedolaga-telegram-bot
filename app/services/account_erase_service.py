@@ -50,8 +50,9 @@ class AccountEraseError(Exception):
 
 
 # Колонки users, которые переживают стирание; остальные сбрасываются в default/NULL.
+# promo_group_id: не персональные данные, а в Postgres колонка NOT NULL (universal_migration).
 KEEP_USER_COLUMNS = frozenset(
-    {"id", "status", "created_at", "updated_at", "balance_kopeks", "has_had_paid_subscription"}
+    {"id", "status", "created_at", "updated_at", "balance_kopeks", "has_had_paid_subscription", "promo_group_id"}
 )
 
 # D3: все таблицы с FK на users.id / subscriptions.id. Строка users остаётся,

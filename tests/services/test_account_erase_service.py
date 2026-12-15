@@ -330,10 +330,13 @@ async def test_every_user_column_outside_keep_is_reset(remnawave, platega_cancel
         await db.commit()
 
         user_id = user.id
+        promo_group_id = user.promo_group_id
         await erase.erase_user(db, user_id)
 
         db.expire_all()
         user = await db.get(User, user_id)
+        # Postgres has users.promo_group_id NOT NULL (universal_migration); SQLite here doesn't.
+        assert promo_group_id is not None and user.promo_group_id == promo_group_id
         for column in User.__table__.columns:
             if column.name in erase.KEEP_USER_COLUMNS:
                 continue
