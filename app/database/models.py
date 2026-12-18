@@ -1424,6 +1424,8 @@ class UserOAuthIdentity(Base):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     provider = Column(String(20), nullable=False)
     provider_user_id = Column(String(64), nullable=False)
+    # True — регистрация, False — привязка позже, NULL — историческая запись.
+    is_registration = Column(Boolean, nullable=True)
     email = Column(String(255), nullable=True)
     display_name = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=func.now(), nullable=False)

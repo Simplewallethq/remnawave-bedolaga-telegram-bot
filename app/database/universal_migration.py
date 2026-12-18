@@ -8800,12 +8800,15 @@ async def create_withdrawal_requests_table() -> bool:
 
 async def create_user_oauth_identities_table() -> bool:
     """Создаёт таблицу привязок внешних аккаунтов (Яндекс, VK ID, MAX)."""
-    table_exists = await check_table_exists('user_oauth_identities')
-    if table_exists:
-        logger.info("Таблица user_oauth_identities уже существует")
-        return True
-
     try:
+        if await check_table_exists('user_oauth_identities'):
+            if not await check_column_exists('user_oauth_identities', 'is_registration'):
+                async with engine.begin() as conn:
+                    await conn.execute(text(
+                        "ALTER TABLE user_oauth_identities ADD COLUMN is_registration BOOLEAN NULL"
+                    ))
+            return True
+
         async with engine.begin() as conn:
             db_type = await get_database_type()
 
@@ -8816,6 +8819,7 @@ async def create_user_oauth_identities_table() -> bool:
                     user_id INTEGER NOT NULL,
                     provider VARCHAR(20) NOT NULL,
                     provider_user_id VARCHAR(64) NOT NULL,
+                    is_registration BOOLEAN NULL,
                     email VARCHAR(255) NULL,
                     display_name VARCHAR(255) NULL,
                     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -8832,6 +8836,7 @@ async def create_user_oauth_identities_table() -> bool:
                     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                     provider VARCHAR(20) NOT NULL,
                     provider_user_id VARCHAR(64) NOT NULL,
+                    is_registration BOOLEAN NULL,
                     email VARCHAR(255) NULL,
                     display_name VARCHAR(255) NULL,
                     created_at TIMESTAMP NOT NULL DEFAULT NOW(),
@@ -8847,6 +8852,7 @@ async def create_user_oauth_identities_table() -> bool:
                     user_id INT NOT NULL,
                     provider VARCHAR(20) NOT NULL,
                     provider_user_id VARCHAR(64) NOT NULL,
+                    is_registration BOOLEAN NULL,
                     email VARCHAR(255) NULL,
                     display_name VARCHAR(255) NULL,
                     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,

@@ -16,7 +16,7 @@ import asyncio
 import logging
 import secrets
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 import aiohttp
@@ -266,12 +266,13 @@ async def _get_identity(db: AsyncSession, provider: str, uid: str) -> Optional[U
     return result.scalar_one_or_none()
 
 
-def _new_identity(user_id: int, profile: OAuthProfile) -> UserOAuthIdentity:
+def _new_identity(user_id: int, profile: OAuthProfile, *, is_registration: bool) -> UserOAuthIdentity:
     now = datetime.utcnow()
     return UserOAuthIdentity(
         user_id=user_id,
         provider=profile.provider,
         provider_user_id=profile.provider_user_id,
+        is_registration=is_registration,
         email=profile.email,
         display_name=(profile.display_name or "")[:255] or None,
         created_at=now,
@@ -312,7 +313,7 @@ async def _register_user(
         user.email_verified = True
     if profile.last_name:
         user.last_name = profile.last_name[:255]
-    db.add(_new_identity(user.id, profile))
+    db.add(_new_identity(user.id, profile, is_registration=True))
     await db.commit()
 
     try:
@@ -351,7 +352,7 @@ async def login_or_register(
     if profile.email and profile.email_verified:
         existing = await get_user_by_email(db, profile.email)
         if existing is not None:
-            db.add(_new_identity(existing.id, profile))
+            db.add(_new_identity(existing.id, profile, is_registration=False))
             try:
                 await db.commit()
             except IntegrityError:
@@ -382,11 +383,26 @@ async def ensure_remnawave(db: AsyncSession, user: User) -> None:
     await ensure_remnawave_account(db, user)
 
 
-async def linked_providers(db: AsyncSession, user_id: int) -> List[str]:
+async def _profile_providers(db: AsyncSession, user: User) -> Tuple[List[str], Optional[str]]:
+    identity = UserOAuthIdentity
     result = await db.execute(
-        select(UserOAuthIdentity.provider).where(UserOAuthIdentity.user_id == user_id)
+        select(identity.provider, identity.is_registration, identity.created_at)
+        .where(identity.user_id == user.id)
+        .order_by(identity.created_at, identity.id)
     )
-    return sorted({row[0] for row in result.all()})
+    rows = result.all()
+    providers = sorted({row.provider for row in rows})
+    registration = next((row.provider for row in rows if row.is_registration), None)
+
+    # До появления флага только внешняя регистрация в кабинете заполняла имя.
+    # Учитываем первую привязку сразу после создания пользователя (два коммита).
+    if (
+        not registration and rows and rows[0].is_registration is None
+        and user.auth_source == "web" and user.first_name and user.created_at
+        and timedelta(0) <= rows[0].created_at - user.created_at <= timedelta(seconds=5)
+    ):
+        registration = rows[0].provider
+    return providers, registration
 
 
 async def with_auth_flags(db: AsyncSession, user: User, profile: Dict[str, Any]) -> Dict[str, Any]:
@@ -397,11 +413,12 @@ async def with_auth_flags(db: AsyncSession, user: User, profile: Dict[str, Any])
     """
     from app.services.cabinet_password_service import login_for
 
-    providers = await linked_providers(db, user.id)
+    providers, registration = await _profile_providers(db, user)
     has_password = bool(user.password_set_at)
     return {
         **profile,
         "login": login_for(user),
         "linkedProviders": providers,
+        "registrationProvider": registration,
         "needsPassword": bool(providers) and not has_password,
     }
