@@ -39,7 +39,9 @@ async def create_device_link(db: AsyncSession, subscription_id: int, device_id: 
     return link
 
 
-async def revoke_device_links(db: AsyncSession, device_ids: list[str]) -> int:
+async def revoke_device_links(
+    db: AsyncSession, subscription_id: int, device_ids: list[str]
+) -> int:
     """Пометить привязки как отозванные. Строки остаются — по ним видно, выдавался ли триал.
 
     Возвращает число помеченных (уже отозванные не считаются).
@@ -48,7 +50,11 @@ async def revoke_device_links(db: AsyncSession, device_ids: list[str]) -> int:
         return 0
     result = await db.execute(
         update(DeviceLink)
-        .where(DeviceLink.device_id.in_(device_ids), DeviceLink.revoked_at.is_(None))
+        .where(
+            DeviceLink.subscription_id == subscription_id,
+            DeviceLink.device_id.in_(device_ids),
+            DeviceLink.revoked_at.is_(None),
+        )
         .values(revoked_at=datetime.utcnow())
     )
     await db.commit()

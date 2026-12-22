@@ -32,6 +32,9 @@ class SubscriptionResponse(BaseModel):
     subscription_crypto_link: Optional[str] = None
     connected_squads: List[str] = Field(default_factory=list)
     connected_devices: int = 0
+    # Владелец подписки вошёл через Telegram. Заполняют только
+    # GET /api/users/{id}/subscription и GET /api/devices/{id}/subscription.
+    telegram_linked: bool = False
     remnawave_user_uuid: Optional[str] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None

@@ -371,7 +371,7 @@ async def test_rays_accrual_follows_the_referrers_bot_not_the_buyers(registry, m
 
     monkeypatch.setattr(settings, "RAYS_PROGRAM_ENABLED", True)
     monkeypatch.setattr(settings, "BRAND_RAYS_ENABLED", True)
-    referrer = SimpleNamespace(id=1, bot_id=None, is_partner=False, telegram_id=1, rays_balance=0, full_name="R")
+    referrer = SimpleNamespace(id=1, bot_id=None, is_partner=False, telegram_id=1, rays_balance=0, full_name="R", status="active")
     buyer = SimpleNamespace(id=2, referred_by_id=1, rays_credited=False, full_name="B", telegram_id=2)
 
     async def fake_get_user_by_id(db, user_id):

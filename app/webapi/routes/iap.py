@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.crud import apple_iap as apple_iap_crud
 from app.database.crud.user import get_user_by_id
+from app.database.models import UserStatus
 from app.services.apple_iap_service import (
     AppleIapConfigurationError,
     AppleIapDuplicateTransactionError,
@@ -50,7 +51,7 @@ async def verify_apple_iap(
     db: AsyncSession = Depends(get_db_session),
 ) -> AppleIapVerifyResponse:
     user = await get_user_by_id(db, payload.user_id)
-    if not user:
+    if not user or user.status == UserStatus.ERASED.value:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="unknown user")
 
     try:

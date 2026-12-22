@@ -78,7 +78,7 @@ async def test_revoke_marks_without_deleting():
     async with _db() as db:
         await _link(db, "dev-1")
 
-        assert await revoke_device_links(db, ["dev-1"]) == 1
+        assert await revoke_device_links(db, 1, ["dev-1"]) == 1
 
         link = await get_device_link(db, "dev-1")
         # Ключевое: строка на месте, иначе устройство сможет получить второй триал.
@@ -90,10 +90,10 @@ async def test_revoke_marks_without_deleting():
 async def test_revoke_is_idempotent():
     async with _db() as db:
         await _link(db, "dev-1")
-        await revoke_device_links(db, ["dev-1"])
+        await revoke_device_links(db, 1, ["dev-1"])
         first = (await get_device_link(db, "dev-1")).revoked_at
 
-        assert await revoke_device_links(db, ["dev-1"]) == 0
+        assert await revoke_device_links(db, 1, ["dev-1"]) == 0
         assert (await get_device_link(db, "dev-1")).revoked_at == first
 
 
@@ -102,17 +102,25 @@ async def test_revoke_touches_only_named_devices():
         await _link(db, "dev-1")
         await _link(db, "dev-2")
 
-        await revoke_device_links(db, ["dev-1"])
+        await revoke_device_links(db, 1, ["dev-1"])
 
         assert not (await get_device_link(db, "dev-1")).is_active
         assert (await get_device_link(db, "dev-2")).is_active
+
+
+async def test_revoke_ignores_other_subscriptions_device():
+    async with _db() as db:
+        await _link(db, "dev-1", subscription_id=2)
+
+        assert await revoke_device_links(db, 1, ["dev-1"]) == 0
+        assert (await get_device_link(db, "dev-1")).is_active
 
 
 async def test_revoke_empty_list_is_a_noop():
     async with _db() as db:
         await _link(db, "dev-1")
 
-        assert await revoke_device_links(db, []) == 0
+        assert await revoke_device_links(db, 1, []) == 0
         assert (await get_device_link(db, "dev-1")).is_active
 
 
@@ -133,7 +141,7 @@ async def test_reconnect_clears_the_revocation():
     """Без этого отозванное однажды устройство осталось бы отозванным навсегда."""
     async with _db() as db:
         await _link(db, "dev-1")
-        await revoke_device_links(db, ["dev-1"])
+        await revoke_device_links(db, 1, ["dev-1"])
 
         await reactivate_device_link(db, await get_device_link(db, "dev-1"))
 
@@ -143,7 +151,7 @@ async def test_reconnect_clears_the_revocation():
 async def test_rebind_to_another_subscription_clears_the_revocation():
     async with _db() as db:
         await _link(db, "dev-1", subscription_id=1)
-        await revoke_device_links(db, ["dev-1"])
+        await revoke_device_links(db, 1, ["dev-1"])
 
         await rebind_device_link(db, await get_device_link(db, "dev-1"), 2)
 
@@ -160,7 +168,7 @@ async def test_counting_is_unchanged_by_revocation():
     async with _db() as db:
         await _link(db, "dev-1")
         await _link(db, "dev-2")
-        await revoke_device_links(db, ["dev-1"])
+        await revoke_device_links(db, 1, ["dev-1"])
 
         assert await count_device_links(db, 1) == 2
 
@@ -169,7 +177,7 @@ async def test_login_restores_revoked_device_on_own_subscription():
     """Вход по почте с отвязанного устройства: иначе teleVpn выкидывает его снова и снова."""
     async with _db() as db:
         await _link(db, "dev-1", subscription_id=1)
-        await revoke_device_links(db, ["dev-1"])
+        await revoke_device_links(db, 1, ["dev-1"])
 
         assert await restore_revoked_device_link(db, "dev-1", 1) is not None
 
@@ -181,7 +189,7 @@ async def test_login_restores_revoked_device_on_own_subscription():
 async def test_login_moves_revoked_device_to_the_new_account():
     async with _db() as db:
         await _link(db, "dev-1", subscription_id=1)
-        await revoke_device_links(db, ["dev-1"])
+        await revoke_device_links(db, 1, ["dev-1"])
 
         await restore_revoked_device_link(db, "dev-1", 2)
 

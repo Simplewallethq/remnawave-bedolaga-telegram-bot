@@ -14,6 +14,11 @@ docker-compose.override.yml
 !docs/**
 !migrations/
 !migrations/**
+# OpenSpec: спеки и изменения в репозитории, скилы инструментов — локально
+!openspec/
+!openspec/**
+.claude/skills/openspec-*/
+.cursor/skills/openspec-*/
 
 
 # Разрешаем папку app/ и все её содержимое рекурсивно
@@ -50,6 +55,7 @@ app/**/*.pyd
 *.pyc
 *.pyo
 *.pyd
+.DS_Store
 .env
 
 logo.png

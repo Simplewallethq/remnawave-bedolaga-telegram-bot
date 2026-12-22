@@ -22,7 +22,8 @@ from app.database.crud.cabinet_notification import (
 from app.database.crud.device_link import count_device_links
 from app.database.crud.subscription import get_subscription_by_user_id
 from app.database.crud.user import get_user_by_id
-from app.database.models import CabinetNotification, User
+from app.database.models import CabinetNotification, User, UserStatus
+from app.services.account_erase_service import AccountEraseError, erase_user
 
 from ..dependencies import get_db_session, require_api_token
 from ..schemas.notifications import (
@@ -63,14 +64,40 @@ async def get_user_subscription(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Subscription not found",
         )
+    if subscription.user is not None and subscription.user.status == UserStatus.ERASED.value:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="user not found")
     response = _serialize_subscription(subscription)
     response.connected_devices = await count_device_links(db, subscription.id)
+    response.telegram_linked = subscription.user is not None and subscription.user.telegram_id is not None
     return response
+
+
+@router.post(
+    "/{user_id}/erase",
+    summary="Erase the user's account (App Store account deletion)",
+    responses={
+        404: {"description": "User not found"},
+        503: {"description": "Erasure could not be completed; safe to retry"},
+    },
+)
+async def erase_user_account(
+    user_id: int,
+    _=Security(require_api_token),
+    db: AsyncSession = Depends(get_db_session),
+) -> dict:
+    """Идемпотентно: уже стёртый пользователь → 200. Вызывает только teleVpn."""
+    try:
+        found = await erase_user(db, user_id)
+    except AccountEraseError as error:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error))
+    if not found:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="user not found")
+    return {"status": "erased"}
 
 
 async def _require_user(db: AsyncSession, user_id: int) -> User:
     user = await get_user_by_id(db, user_id)
-    if not user:
+    if not user or user.status == UserStatus.ERASED.value:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found",

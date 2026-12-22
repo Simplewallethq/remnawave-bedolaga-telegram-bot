@@ -110,6 +110,9 @@ class Settings(BaseSettings):
     TRIAL_PAYMENT_ENABLED: bool = False
     TRIAL_ACTIVATION_PRICE: int = 0
     TRIAL_USER_TAG: Optional[str] = None
+    # HMAC-ключ хешей устройств и Telegram id стёртых аккаунтов (trial_usage_hashes).
+    # Обязателен для POST /api/users/{id}/erase; не менять — смена сбрасывает защиту.
+    TRIAL_HASH_SECRET: str = ""
     # A/B-тест «доступ за 1 ₽ вместо триала» (только Telegram-бот). Новый
     # пользователь с вероятностью TRIAL_PAID_OFFER_PERCENT попадает в вариант
     # paid_trial: вместо бесплатного триала — «гейт»: символическая оплата
@@ -2760,6 +2763,11 @@ class Settings(BaseSettings):
 
     def is_web_api_enabled(self) -> bool:
         return bool(self.WEB_API_ENABLED)
+
+    def get_trial_hash_secret(self) -> Optional[str]:
+        """None, если ключ не задан или короче 32 символов: стирание тогда недоступно."""
+        secret = (self.TRIAL_HASH_SECRET or "").strip()
+        return secret if len(secret) >= 32 else None
 
     def get_cabinet_jwt_secret(self) -> str:
         secret = (self.CABINET_JWT_SECRET or "").strip()

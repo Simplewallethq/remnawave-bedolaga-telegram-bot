@@ -34,6 +34,7 @@ from app.database.crud.share_token import (
 from app.database.crud.subscription import get_subscription_by_short_uuid
 
 from app.database.models import Subscription
+from app.services.account_erase_service import AccountEraseError, remove_device
 from app.utils.install_referrer import apply_app_name, apply_install_referrer
 from app.utils.subscription_code import extract_subscription_code
 
@@ -74,6 +75,7 @@ async def get_device_subscription(
         await db.commit()
     response = _serialize_subscription(subscription)
     response.connected_devices = await count_device_links(db, subscription.id)
+    response.telegram_linked = user is not None and user.telegram_id is not None
     return response
 
 
@@ -89,6 +91,24 @@ async def is_device_revoked(
     """Неизвестное устройство не считается отозванным: оно просто ещё не привязано."""
     link = await get_device_link(db, device_id)
     return {"revoked": bool(link is not None and link.revoked_at is not None)}
+
+
+@router.post(
+    "/{device_id}/remove",
+    summary="Remove this device from its subscription (account deletion of a guest device)",
+    responses={503: {"description": "Remnawave failed; nothing changed, safe to retry"}},
+)
+async def remove_device_endpoint(
+    device_id: str,
+    _=Security(require_api_token),
+    db: AsyncSession = Depends(get_db_session),
+) -> dict:
+    """Идемпотентно: непривязанное устройство → 200. Аккаунт владельца подписки не меняется."""
+    try:
+        await remove_device(db, device_id)
+    except AccountEraseError as error:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error))
+    return {"status": "removed"}
 
 
 @router.post(

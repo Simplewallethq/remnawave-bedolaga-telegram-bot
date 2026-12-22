@@ -227,7 +227,8 @@ class CloudPaymentsPaymentMixin:
         await db.flush()
 
         # Get user
-        from app.database.crud.user import get_user_by_id, add_user_balance
+        from app.database.crud.user import add_user_balance
+        from app.services.payment_service import get_user_by_id
         user = await get_user_by_id(db, payment.user_id)
 
         if not user:

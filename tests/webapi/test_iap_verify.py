@@ -77,7 +77,7 @@ async def test_unknown_user_returns_404(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 async def test_invalid_signature_returns_422(monkeypatch: pytest.MonkeyPatch) -> None:
-    user = SimpleNamespace(id=1, subscription=None)
+    user = SimpleNamespace(id=1, subscription=None, status="active")
     monkeypatch.setattr(iap_module, "get_user_by_id", AsyncMock(return_value=user))
     monkeypatch.setattr(
         iap_module.apple_iap_verification_service,
@@ -92,7 +92,7 @@ async def test_invalid_signature_returns_422(monkeypatch: pytest.MonkeyPatch) ->
 
 
 async def test_configuration_error_returns_500(monkeypatch: pytest.MonkeyPatch) -> None:
-    user = SimpleNamespace(id=1, subscription=None)
+    user = SimpleNamespace(id=1, subscription=None, status="active")
     monkeypatch.setattr(iap_module, "get_user_by_id", AsyncMock(return_value=user))
     monkeypatch.setattr(
         iap_module.apple_iap_verification_service,
@@ -107,7 +107,7 @@ async def test_configuration_error_returns_500(monkeypatch: pytest.MonkeyPatch) 
 
 
 async def test_idempotent_replay_returns_existing_end_date(monkeypatch: pytest.MonkeyPatch) -> None:
-    user = SimpleNamespace(id=1, subscription=None)
+    user = SimpleNamespace(id=1, subscription=None, status="active")
     verified = _verified()
     existing_row = SimpleNamespace(
         user_id=1, expires_date=datetime(2026, 9, 1, 12, 0, 0), original_transaction_id="orig_1"
@@ -129,7 +129,7 @@ async def test_idempotent_replay_returns_existing_end_date(monkeypatch: pytest.M
 
 
 async def test_foreign_account_binding_returns_409(monkeypatch: pytest.MonkeyPatch) -> None:
-    user = SimpleNamespace(id=1, subscription=None)
+    user = SimpleNamespace(id=1, subscription=None, status="active")
     verified = _verified()
     binding_row = SimpleNamespace(user_id=999, original_transaction_id="orig_1")
 
@@ -150,7 +150,7 @@ async def test_foreign_account_binding_returns_409(monkeypatch: pytest.MonkeyPat
 
 
 async def test_renewal_for_same_account_activates(monkeypatch: pytest.MonkeyPatch) -> None:
-    user = SimpleNamespace(id=1, subscription=None)
+    user = SimpleNamespace(id=1, subscription=None, status="active")
     verified = _verified(transaction_id="txn_2")
     binding_row = SimpleNamespace(user_id=1, original_transaction_id="orig_1")
     subscription = SimpleNamespace(id=5, end_date=verified.expires_date)
@@ -171,7 +171,7 @@ async def test_renewal_for_same_account_activates(monkeypatch: pytest.MonkeyPatc
 
 
 async def test_unknown_product_returns_422(monkeypatch: pytest.MonkeyPatch) -> None:
-    user = SimpleNamespace(id=1, subscription=None)
+    user = SimpleNamespace(id=1, subscription=None, status="active")
     verified = _verified()
 
     monkeypatch.setattr(iap_module, "get_user_by_id", AsyncMock(return_value=user))
@@ -193,7 +193,7 @@ async def test_unknown_product_returns_422(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 async def test_expired_transaction_returns_422(monkeypatch: pytest.MonkeyPatch) -> None:
-    user = SimpleNamespace(id=1, subscription=None)
+    user = SimpleNamespace(id=1, subscription=None, status="active")
     verified = _verified()
 
     monkeypatch.setattr(iap_module, "get_user_by_id", AsyncMock(return_value=user))
@@ -215,7 +215,7 @@ async def test_expired_transaction_returns_422(monkeypatch: pytest.MonkeyPatch) 
 
 
 async def test_concurrent_duplicate_returns_idempotent_200(monkeypatch: pytest.MonkeyPatch) -> None:
-    user = SimpleNamespace(id=1, subscription=None)
+    user = SimpleNamespace(id=1, subscription=None, status="active")
     verified = _verified()
     winner_row = SimpleNamespace(user_id=1, expires_date=verified.expires_date, original_transaction_id="orig_1")
 
@@ -240,7 +240,7 @@ async def test_concurrent_duplicate_returns_idempotent_200(monkeypatch: pytest.M
 
 
 async def test_success_end_date_matches_expires_date_exactly(monkeypatch: pytest.MonkeyPatch) -> None:
-    user = SimpleNamespace(id=1, subscription=None)
+    user = SimpleNamespace(id=1, subscription=None, status="active")
     verified = _verified()
     subscription = SimpleNamespace(id=5, end_date=verified.expires_date)
 
@@ -263,7 +263,7 @@ async def test_success_end_date_matches_expires_date_exactly(monkeypatch: pytest
 
 
 async def test_remnawave_sync_failure_still_returns_200(monkeypatch: pytest.MonkeyPatch) -> None:
-    user = SimpleNamespace(id=1, subscription=None)
+    user = SimpleNamespace(id=1, subscription=None, status="active")
     verified = _verified()
     subscription = SimpleNamespace(id=5, end_date=verified.expires_date)
 

@@ -236,6 +236,8 @@ async def update_user_endpoint(
     
     if not found_user:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    if found_user.status == UserStatus.ERASED.value:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Erased user cannot be modified")
 
     updates: dict[str, Any] = {}
 
@@ -257,6 +259,8 @@ async def update_user_endpoint(
             status_value = UserStatus(payload.status).value
         except ValueError as error:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid status") from error
+        if status_value == UserStatus.ERASED.value:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Status erased is set only by account erasure")
         updates["status"] = status_value
 
     if payload.promo_group_id is not None:

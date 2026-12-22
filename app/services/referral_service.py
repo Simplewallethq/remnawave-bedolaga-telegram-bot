@@ -9,6 +9,7 @@ from app.config import settings
 from app.branding.context import use_brand_for_user
 from app.database.crud.user import add_user_balance, get_user_by_id
 from app.database.crud.referral import create_referral_earning
+from app.database.models import UserStatus
 from app.localization.texts import get_texts
 from app.services import constructor_promo_service as constructor_promo
 from app.utils.bot_registry import bot_for_user
@@ -167,7 +168,7 @@ async def process_referral_topup(
         newly_qualified = (
             previous_total <= REFERRAL_QUALIFIED_TOPUP_THRESHOLD_KOPEKS < new_total
         )
-        if newly_qualified:
+        if newly_qualified and referrer.status != UserStatus.ERASED.value:
             referrer.qualified_referrals_count = (referrer.qualified_referrals_count or 0) + 1
 
         if not user.has_made_first_topup:
@@ -187,7 +188,8 @@ async def process_referral_topup(
         commission_percent = get_effective_referral_commission_percent(referrer)
         commission_amount = int(topup_amount_kopeks * commission_percent / 100)
 
-        if commission_amount <= 0:
+        # Стёртому рефереру доходы не начисляются: учёт реферала выше сохраняется.
+        if commission_amount <= 0 or referrer.status == UserStatus.ERASED.value:
             return True
 
         await add_user_balance(

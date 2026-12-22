@@ -73,6 +73,8 @@ class BotConfigurationService:
         "ADMIN_IDS",
         "AURAPAY_EXTRA_SHOPS",
         "WATA_EXTRA_TERMINALS",
+        # Только из окружения: ключ в БД лежал бы в одном дампе с хешами, и его нельзя менять.
+        "TRIAL_HASH_SECRET",
     }
 
     READ_ONLY_KEYS: set[str] = {"EXTERNAL_ADMIN_TOKEN", "EXTERNAL_ADMIN_TOKEN_BOT_ID"}

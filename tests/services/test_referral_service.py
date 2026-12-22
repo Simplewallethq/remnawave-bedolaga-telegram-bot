@@ -33,7 +33,7 @@ async def test_commission_accrues_on_first_topup(monkeypatch):
         telegram_id=202,
         full_name="Referrer",
         referral_commission_percent=25,
-        qualified_referrals_count=0,
+        qualified_referrals_count=0, status="active",
     )
 
     db = SimpleNamespace(
@@ -70,6 +70,27 @@ async def test_commission_accrues_on_first_topup(monkeypatch):
     assert earning_call.kwargs["amount_kopeks"] == 3750
     assert earning_call.kwargs["reason"] == "referral_commission"
     db.execute.assert_not_awaited()
+
+
+async def test_erased_referrer_is_not_counted_or_paid(monkeypatch):
+    user = SimpleNamespace(
+        id=1, telegram_id=101, full_name="Friend", referred_by_id=2,
+        has_made_first_topup=True, referral_total_topup_kopeks=0,
+    )
+    referrer = SimpleNamespace(
+        id=2, telegram_id=None, full_name="", referral_commission_percent=25,
+        qualified_referrals_count=0, status="erased",
+    )
+    db = SimpleNamespace(commit=AsyncMock())
+    monkeypatch.setattr(referral_service, "get_user_by_id", AsyncMock(side_effect=[user, referrer]))
+    add_user_balance_mock = AsyncMock()
+    monkeypatch.setattr(referral_service, "add_user_balance", add_user_balance_mock)
+
+    assert await referral_service.process_referral_topup(db, user.id, 150_000) is True
+
+    assert user.referral_total_topup_kopeks == 150_000
+    assert referrer.qualified_referrals_count == 0
+    add_user_balance_mock.assert_not_awaited()
 
 
 async def test_registration_sends_updated_referral_notifications(monkeypatch):
@@ -146,7 +167,7 @@ async def test_topup_sends_updated_commission_notification(monkeypatch):
         telegram_id=202,
         full_name="Referrer",
         referral_commission_percent=20,
-        qualified_referrals_count=0,
+        qualified_referrals_count=0, status="active",
     )
     db = SimpleNamespace(commit=AsyncMock())
     bot = SimpleNamespace(send_message=AsyncMock())
@@ -199,7 +220,7 @@ async def _topup_notification(monkeypatch, *, copycat: bool):
     )
     referrer = SimpleNamespace(
         id=2, telegram_id=202, full_name="Referrer",
-        referral_commission_percent=50, qualified_referrals_count=0,
+        referral_commission_percent=50, qualified_referrals_count=0, status="active",
     )
     db = SimpleNamespace(commit=AsyncMock())
     bot = SimpleNamespace(send_message=AsyncMock())

@@ -183,6 +183,10 @@ def pytest_configure(config: pytest.Config) -> None:
         "markers",
         "anyio: запуск асинхронного теста через встроенный цикл событий",
     )
+    # Например, or_() без аргументов: тихо превращается в запрос без WHERE.
+    config.addinivalue_line("filterwarnings", "error::sqlalchemy.exc.SADeprecationWarning")
+    # Только перенос импорта (declarative_base в models.py), поведение не меняет.
+    config.addinivalue_line("filterwarnings", "ignore::sqlalchemy.exc.MovedIn20Warning")
 
 
 def _unwrap_test(obj):  # noqa: ANN001 - вспомогательная функция для определения coroutine
